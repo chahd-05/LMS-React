@@ -2,7 +2,50 @@
 const ResourceProgress = require("../models/ResourceProgress");
 const Resource = require("../models/Resource");
 const Module = require("../models/Module");
-const Enrollment = require("../models/Enrollment");
+const {
+    assertLearnerModuleAccessible,
+} = require("../services/courseModuleProgressionService");
+
+const getModuleResourceProgress = async (req, res, next) => {
+    try {
+        const module = await Module.findById(req.params.id);
+        if (!module) {
+            return res.status(404).json({
+                status: 404,
+                message: "Module not found",
+            });
+        }
+
+        await assertLearnerModuleAccessible(module, req.user.id);
+        const resources = await Resource.find({ module: module._id })
+            .sort({ order: 1 })
+            .select("_id");
+        const progress = resources.length
+            ? await ResourceProgress.find({
+                learner: req.user.id,
+                resource: { $in: resources.map((resource) => resource._id) },
+            }).select("resource consulted consultedAt")
+            : [];
+        const progressByResource = new Map(
+            progress.map((item) => [item.resource.toString(), item]),
+        );
+
+        return res.status(200).json({
+            moduleId: module._id,
+            count: resources.length,
+            data: resources.map((resource) => {
+                const item = progressByResource.get(resource._id.toString());
+                return {
+                    resourceId: resource._id,
+                    consulted: item?.consulted === true,
+                    consultedAt: item?.consultedAt || null,
+                };
+            }),
+        });
+    } catch (error) {
+        next(error);
+    }
+};
 
 const markResourceAsConsulted = async (req, res, next) => {
     try {
@@ -29,19 +72,7 @@ const markResourceAsConsulted = async (req, res, next) => {
             });
         }
 
-        // verifier l'inscription active au cours
-        const enrollment = await Enrollment.findOne({
-            learner: learnerId,
-            course: module.course,
-            status: "active"
-        });
-
-        if (!enrollment) {
-            return res.status(403).json({
-                status: 403,
-                message: "Vous n'êtes pas inscrit à ce cours"
-            });
-        }
+        await assertLearnerModuleAccessible(module, learnerId);
 
         // verifier si la ressource est déjà consultée
         const existingProgress = await ResourceProgress.findOne({
@@ -75,5 +106,6 @@ const markResourceAsConsulted = async (req, res, next) => {
 };
 
 module.exports = {
+    getModuleResourceProgress,
     markResourceAsConsulted
 };

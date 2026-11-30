@@ -170,7 +170,9 @@ describe("API error contract", () => {
     jest.spyOn(Resource, "find").mockReturnValueOnce({
       sort: jest.fn().mockRejectedValueOnce(error),
     });
-    const response = await request(app).get(`/api/modules/${fixture.modules[0].id}/resources`);
+    const response = await request(app)
+      .get(`/api/modules/${fixture.modules[0].id}/resources`)
+      .set("Authorization", `Bearer ${trainerToken()}`);
     expectError(response, statusCode || 500, "Internal server error");
     expect(log).toHaveBeenCalledWith(error);
   });

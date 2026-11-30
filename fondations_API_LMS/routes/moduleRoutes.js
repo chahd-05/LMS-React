@@ -2,6 +2,8 @@ const express = require("express");
 const router = express.Router();
 
 const authenticate = require("../middlewares/authenticate");
+const { authorize } = require("../middlewares/authorize");
+const { roles } = require("../consts/roles");
 
 const {
     completeModule
@@ -13,9 +15,9 @@ const {
  *   post:
  *     summary: Complete a module
  *     description: >-
- *       Requires active enrollment, all module resources consulted, and completion of the published
- *       module at order minus one if it exists. If an active mandatory quiz exists, the learner must
- *       also have a passed attempt for that quiz. Optional quizzes do not block completion.
+ *       Requires an active learner enrollment and an accessible module, all module resources
+ *       consulted, and a passed attempt for an active mandatory quiz if one exists. Optional quizzes
+ *       do not block completion. Modules must be completed in published order.
  *       Upserts completion progress. No request body required.
  *     tags:
  *       - Progress
@@ -36,7 +38,7 @@ const {
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: No active enrollment or previous module is incomplete.
+ *         description: No active enrollment or the module is locked.
  *       '404':
  *         description: Module not found.
  *       '500':
@@ -45,6 +47,7 @@ const {
 router.post(
     "/:moduleId/complete",
     authenticate,
+    authorize(roles.LEARNER),
     completeModule
 );
 

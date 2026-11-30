@@ -10,8 +10,10 @@ const {
 } = require("../controllers/resourceController");
 
 const {
-  markResourceAsConsulted
+  getModuleResourceProgress,
+  markResourceAsConsulted,
 } = require("../controllers/resourceProgressController");
+const { getResourceFile } = require("../controllers/resourceFileController");
 
 const authenticate = require("../middlewares/authenticate");
 const upload = require("../middlewares/upload");
@@ -25,7 +27,7 @@ const { createResourceSchema } = require("../validators/resourceValidator");
  * /api/modules/{id}/resources/upload:
  *   post:
  *     summary: Upload a file linked to a module
- *     description: Requires the authenticated trainer to own the module's course. Accepts one PDF, JPEG or PNG up to 5242880 bytes (5 MiB). Checks the file signature against the declared MIME type; this is not full content validation or malware scanning. Creates a document resource for PDF or an image resource for JPEG/PNG. The URL field is a local storage path, not a public download URL.
+ *     description: Requires the authenticated trainer to own the module's course. Accepts one PDF, JPEG or PNG up to 5242880 bytes (5 MiB). Checks the file signature against the declared MIME type; this is not full content validation or malware scanning. Creates a document resource for PDF or an image resource for JPEG/PNG. Resource responses omit local storage paths; use the authenticated file endpoint to stream an uploaded file.
  *     tags: [Resources]
  *     security:
  *       - bearerAuth: []
@@ -81,8 +83,8 @@ const { createResourceSchema } = require("../validators/resourceValidator");
  *                       enum: [document, image]
  *                     url:
  *                       type: string
- *                       description: Local file storage path.
- *                       example: uploads/550e8400-e29b-41d4-a716-446655440000.pdf
+ *                       nullable: true
+ *                       description: External URL, or null for an uploaded file.
  *                     originalName:
  *                       type: string
  *                       example: lesson.pdf
@@ -90,6 +92,10 @@ const { createResourceSchema } = require("../validators/resourceValidator");
  *                       type: integer
  *                       description: File size in bytes.
  *                       example: 1024
+ *                     fileAvailable:
+ *                       type: boolean
+ *                       description: True when the uploaded file can be read through the authenticated file endpoint.
+ *                       example: true
  *                     order:
  *                       type: integer
  *                       example: 1
@@ -124,8 +130,13 @@ router.post(
  * /api/modules/{id}/resources:
  *   get:
  *     summary: List module resources in order
- *     description: Public endpoint. Returns an empty list for an unknown valid module ID.
+ *     description: >-
+ *       Requires authentication. Learners need active enrollment and may list completed modules or
+ *       the first unfinished module. Trainers can list resources for courses they own; admins can
+ *       list any module. Uploaded-file filesystem paths are omitted from the response.
  *     tags: [Resources]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -134,12 +145,97 @@ router.post(
  *           type: string
  *     responses:
  *       200:
- *         description: Returns count and resource documents in data.
+ *         description: Returns count and sanitized resource documents in data.
+ *       401:
+ *         description: Missing, invalid, or expired Bearer token.
+ *       403:
+ *         description: Module is locked, enrollment is missing, or the trainer does not own the course.
+ *       404:
+ *         description: Module not found.
  *       500:
- *         description: Invalid ID or database error.
+ *         description: Database error.
  */
-router.get("/:id/resources", getResourcesByModule);
+router.get(
+  "/:id/resources",
+  authenticate,
+  authorize(roles.LEARNER, roles.TRAINER, roles.ADMIN),
+  getResourcesByModule,
+);
 
+/**
+ * @swagger
+ * /api/modules/{id}/resources/progress:
+ *   get:
+ *     summary: Get the authenticated learner's progress for a module's resources
+ *     description: >-
+ *       Returns one status per resource, scoped to the authenticated learner. Requires an active
+ *       enrollment and access to the module. The endpoint does not accept a learner ID.
+ *     tags: [Progress]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: MongoDB ObjectId of the module.
+ *     responses:
+ *       200:
+ *         description: Returns moduleId, count, and per-resource consulted/consultedAt fields.
+ *       401:
+ *         description: Missing, invalid, or expired Bearer token.
+ *       403:
+ *         description: Learner lacks active enrollment or the module is locked.
+ *       404:
+ *         description: Module not found.
+ */
+router.get(
+  "/:id/resources/progress",
+  authenticate,
+  authorize(roles.LEARNER),
+  getModuleResourceProgress,
+);
+
+/**
+ * @swagger
+ * /api/modules/{moduleId}/resources/{resourceId}/file:
+ *   get:
+ *     summary: Stream an uploaded resource file
+ *     description: >-
+ *       Streams only uploaded PDF, JPEG, or PNG files. Learners require active enrollment and
+ *       module access; trainers must own the course; admins may access any module. Files are not
+ *       exposed through a static public directory.
+ *     tags: [Resources]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: moduleId
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: path
+ *         name: resourceId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Authenticated resource file stream.
+ *       401:
+ *         description: Missing, invalid, or expired Bearer token.
+ *       403:
+ *         description: Missing enrollment, locked module, or unauthorized trainer.
+ *       404:
+ *         description: Module, resource, or uploaded file not found.
+ */
+router.get(
+  "/:moduleId/resources/:resourceId/file",
+  authenticate,
+  authorize(roles.LEARNER, roles.TRAINER, roles.ADMIN),
+  getResourceFile,
+);
 
 /**
  * @swagger
@@ -208,8 +304,12 @@ router.get("/:id/resources", getResourcesByModule);
  *                       enum: [video, document, link]
  *                     url:
  *                       type: string
+ *                       description: External URL; uploaded-file resources return null.
  *                     order:
  *                       type: integer
+ *                     fileAvailable:
+ *                       type: boolean
+ *                       example: false
  *                     createdAt:
  *                       type: string
  *                       format: date-time
@@ -324,6 +424,7 @@ router.post(
  *                 type: link
  *                 url: https://example.com/javascript-updated
  *                 order: 2
+ *                 fileAvailable: false
  *       400:
  *         description: Invalid ID or invalid, missing, or extra body fields. Returns status and message; body validation errors include errors.
  *       401:
@@ -414,8 +515,8 @@ router.delete(
  *   post:
  *     summary: Mark a resource as consulted
  *     description: >-
- *       Requires active enrollment in the resource module course. The URL parameter is a resource ID
- *       despite the modules prefix. No request body required.
+ *       Requires a learner with active enrollment. Resources can only be consulted in completed
+ *       modules or the first unfinished published module. No request body required.
  *     tags:
  *       - Progress
  *     security:
@@ -437,7 +538,7 @@ router.delete(
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: No active enrollment.
+ *         description: No active enrollment or the resource belongs to a locked module.
  *       '404':
  *         description: Resource or module not found.
  *       '500':
@@ -446,6 +547,7 @@ router.delete(
 router.post(
   "/:resourceId/consult",
   authenticate,
+  authorize(roles.LEARNER),
   markResourceAsConsulted
 );
 
