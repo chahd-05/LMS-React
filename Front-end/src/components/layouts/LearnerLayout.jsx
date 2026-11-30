@@ -1,6 +1,9 @@
 import { Outlet } from "react-router";
+import { useAuth } from "../../contexts/useAuth";
 
-function LearnerLayout({ onLogout, user }) {
+function LearnerLayout({ onLogout }) {
+  const { user } = useAuth();
+
   return (
     <div className="app-layout">
       <header className="app-header">

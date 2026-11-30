@@ -3,7 +3,7 @@ import { useParams, Link } from "react-router";
 import Loading from "../components/common/Loading";
 import { getCourseByIdApi } from "../services/courses/api";
 
-function CourseDetails({ courses = [], backPath = "/" }) {
+function CourseDetails({ courses = [], backPath = "/", onLogout }) {
   const { courseId } = useParams();
   const [detailState, setDetailState] = useState({
     courseId: null,
@@ -60,6 +60,11 @@ function CourseDetails({ courses = [], backPath = "/" }) {
         }
 
         const status = requestError.response?.status;
+        if (status === 401) {
+          onLogout?.();
+          return;
+        }
+
         const isNotFound = status === 400 || status === 404;
         const cachedCourseIsNotPublic =
           cachedCourse &&
@@ -98,7 +103,7 @@ function CourseDetails({ courses = [], backPath = "/" }) {
       active = false;
       controller.abort();
     };
-  }, [courseId, cachedCourse]);
+  }, [courseId, cachedCourse, onLogout]);
 
   const currentDetailState =
     detailState.courseId === courseId &&

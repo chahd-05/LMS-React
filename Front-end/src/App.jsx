@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./App.css";
 
 import {
@@ -24,12 +24,8 @@ import CourseDetails from "./pages/CourseDetails";
 import PublicCourse from "./pages/PublicCourse";
 
 import ProtectedView from "./components/layouts/ProtectedView";
-
-// Auth services
-import {
-  loginApi,
-  getCurrentUserApi,
-} from "./services/auth/api";
+import Loading from "./components/common/Loading";
+import { useAuth } from "./contexts/useAuth";
 
 // Courses services
 import {
@@ -52,8 +48,16 @@ import { getMyEnrollmentsApi } from "./services/enrollments/api";
 
 function App() {
   const navigate = useNavigate();
+  const {
+    user: currentUser,
+    isAuthenticated,
+    loading: authLoading,
+    error: authError,
+    login,
+    logout,
+    retryRestore,
+  } = useAuth();
 
-  const [currentUser, setCurrentUser] = useState(null);
   const [accessError, setAccessError] = useState("");
 
   const [courses, setCourses] = useState([]);
@@ -63,13 +67,11 @@ function App() {
   const [learnerEnrollments, setLearnerEnrollments] = useState([]);
   const [learnerLoading, setLearnerLoading] = useState(false);
   const [learnerError, setLearnerError] = useState("");
-  const [learnerProfile, setLearnerProfile] = useState(null);
-
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState("");
 
-  const normalizeCourseStatus = (course) => {
+  const normalizeCourseStatus = useCallback((course) => {
     const rawStatus =
       course.status || course.publicationStatus || "draft";
 
@@ -80,9 +82,23 @@ function App() {
     }
 
     return "draft";
-  };
+  }, []);
 
-  const handleApiError = (error) => {
+  const handleLogout = useCallback(() => {
+    logout();
+    setAccessError("");
+    setCourses([]);
+    setCoursesLoading(false);
+    setCoursesError("");
+    setLearnerEnrollments([]);
+    setLearnerLoading(false);
+    setLearnerError("");
+    setUsers([]);
+    setUsersLoading(false);
+    setUsersError("");
+  }, [logout]);
+
+  const handleApiError = useCallback((error) => {
     const status = error.response?.status;
 
     if (status === 401) {
@@ -93,16 +109,9 @@ function App() {
     if (status === 403) {
       setAccessError("Accès refusé. Vous n'avez pas la permission.");
     }
-  };
+  }, [handleLogout]);
 
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    setCurrentUser(null);
-    setAccessError("");
-    navigate("/login", { replace: true });
-  };
-
-  const handleLoadCourses = async (role) => {
+  const handleLoadCourses = useCallback(async (role) => {
     if (role !== "trainer" && role !== "admin") {
       setCoursesError("Unable to load courses for this user role.");
       return;
@@ -151,9 +160,9 @@ function App() {
     } finally {
       setCoursesLoading(false);
     }
-  };
+  }, [handleApiError, normalizeCourseStatus]);
 
-  const handleLoadLearnerEnrollments = async () => {
+  const handleLoadLearnerEnrollments = useCallback(async () => {
     setLearnerLoading(true);
     setLearnerError("");
 
@@ -179,52 +188,44 @@ function App() {
     } finally {
       setLearnerLoading(false);
     }
-  };
+  }, [handleApiError]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+
+      if (currentUser.role === "learner") {
+        void handleLoadLearnerEnrollments();
+        return;
+      }
+
+      void handleLoadCourses(currentUser.role);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [currentUser, handleLoadCourses, handleLoadLearnerEnrollments]);
 
   const handleLogin = async ({ email, password }) => {
+    setCourses([]);
+    setCoursesLoading(false);
+    setCoursesError("");
+    setLearnerEnrollments([]);
+    setLearnerLoading(false);
+    setLearnerError("");
+    setUsers([]);
+    setUsersLoading(false);
+    setUsersError("");
+
     try {
-      const response = await loginApi({ email, password });
-
-      const { token: authToken, user } = response.data;
-
-      localStorage.setItem("token", authToken);
-
+      const user = await login({ email, password });
       setAccessError("");
-      setCurrentUser(user);
 
       if (user.role === "learner") {
-        setLearnerLoading(true);
-        setLearnerError("");
-        setLearnerProfile(user);
-
-        try {
-          const profile = await getCurrentUserApi();
-
-          setLearnerProfile(profile);
-          setCurrentUser(profile);
-
-          const enrollments = await getMyEnrollmentsApi();
-
-          const enrolledCourses = enrollments
-            .filter((enrollment) => enrollment.course)
-            .map((enrollment) => ({
-              ...enrollment.course,
-              id: enrollment.course.id || enrollment.course._id,
-              enrollmentStatus: enrollment.status,
-              progress: enrollment.progress || 0,
-            }));
-
-          setLearnerEnrollments(enrolledCourses);
-        } catch (error) {
-          handleApiError(error);
-          setLearnerError(
-            error.response?.data?.message ||
-              "Unable to load your learner space."
-          );
-        } finally {
-          setLearnerLoading(false);
-        }
-
         navigate("/learner");
         return;
       }
@@ -234,8 +235,6 @@ function App() {
           ? "/admin/courses"
           : "/trainer/courses"
       );
-
-      await handleLoadCourses(user.role);
     } catch (error) {
       handleApiError(error);
       throw error;
@@ -368,10 +367,24 @@ function App() {
       <Route
         path="/login"
         element={
-          currentUser ? (
+          authLoading ? (
+            <Loading message="Restoring your session..." />
+          ) : isAuthenticated ? (
             <Navigate to={homePath} replace />
           ) : (
-            <Login onLogin={handleLogin} />
+            <>
+              {authError && (
+                <div className="page">
+                  <p className="error-message" role="alert">
+                    {authError}
+                  </p>
+                  <button type="button" onClick={retryRestore}>
+                    Retry session verification
+                  </button>
+                </div>
+              )}
+              <Login onLogin={handleLogin} />
+            </>
           )
         }
       />
@@ -379,10 +392,7 @@ function App() {
       {/* Learner routes */}
       <Route
         element={
-          <ProtectedView
-            session={currentUser}
-            allowedRoles={["learner"]}
-          />
+          <ProtectedView allowedRoles={["learner"]} />
         }
       >
         <Route
@@ -390,7 +400,6 @@ function App() {
           element={
             <LearnerLayout
               onLogout={handleLogout}
-              user={currentUser}
             />
           }
         >
@@ -398,7 +407,7 @@ function App() {
             index
             element={
               <LearnerHome
-                user={learnerProfile || currentUser}
+                user={currentUser}
                 courses={learnerEnrollments}
                 loading={learnerLoading}
                 error={learnerError}
@@ -415,10 +424,7 @@ function App() {
       {/* Trainer routes */}
       <Route
         element={
-          <ProtectedView
-            session={currentUser}
-            allowedRoles={["trainer"]}
-          />
+          <ProtectedView allowedRoles={["trainer"]} />
         }
       >
         <Route
@@ -456,10 +462,7 @@ function App() {
       {/* Admin routes */}
       <Route
         element={
-          <ProtectedView
-            session={currentUser}
-            allowedRoles={["admin"]}
-          />
+          <ProtectedView allowedRoles={["admin"]} />
         }
       >
         <Route
@@ -547,10 +550,7 @@ function App() {
       {/* Protected course details */}
       <Route
         element={
-          <ProtectedView
-            session={currentUser}
-            allowedRoles={["admin", "trainer", "learner"]}
-          />
+          <ProtectedView allowedRoles={["admin", "trainer", "learner"]} />
         }
       >
         <Route
@@ -563,6 +563,7 @@ function App() {
                   : courses
               }
               backPath={homePath}
+              onLogout={handleLogout}
             />
           }
         />

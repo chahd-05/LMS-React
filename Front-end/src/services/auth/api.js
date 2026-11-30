@@ -11,8 +11,8 @@ export const registerApi = async (payload) => {
   return response.data;
 };
 
-export const getCurrentUserApi = async () => {
-  const response = await client.get("/auth/me");
+export const getCurrentUserApi = async ({ signal } = {}) => {
+  const response = await client.get("/auth/me", { signal });
   return response.data;
 };
 
