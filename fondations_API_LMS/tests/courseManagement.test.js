@@ -11,6 +11,7 @@ describe("Trainer course management", () => {
   const domain = `${randomUUID()}.example.test`;
   const password = "Password123";
   const trainerEmail = `trainer@${domain}`;
+  const otherTrainerEmail = `other-trainer@${domain}`;
   const learnerEmail = `learner@${domain}`;
   let trainer;
   let trainerToken;
@@ -47,7 +48,7 @@ describe("Trainer course management", () => {
       await Course.deleteMany({ trainer: trainer._id });
     }
     await User.deleteMany({
-      email: { $in: [trainerEmail, learnerEmail] },
+      email: { $in: [trainerEmail, otherTrainerEmail, learnerEmail] },
     });
   });
 
@@ -68,6 +69,52 @@ describe("Trainer course management", () => {
 
     expect(response.statusCode).toBe(201);
     expect(response.body.data.status).toBe("draft");
+  });
+
+  test("lists and mutates only courses owned by the authenticated trainer", async () => {
+    const course = await Course.create({
+      ...coursePayload("Owned Course"),
+      trainer: trainer._id,
+    });
+    const otherTrainer = await User.create({
+      name: "Other Course Trainer",
+      email: otherTrainerEmail,
+      password: await bcrypt.hash(password, 10),
+      role: "trainer",
+    });
+    const otherTrainerLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: otherTrainerEmail, password });
+    const otherTrainerToken = otherTrainerLogin.body.data.token;
+
+    const ownerList = await request(app)
+      .get("/api/trainer/courses")
+      .set("Authorization", `Bearer ${trainerToken}`);
+    const otherTrainerList = await request(app)
+      .get("/api/trainer/courses")
+      .set("Authorization", `Bearer ${otherTrainerToken}`);
+    const otherTrainerUpdate = await request(app)
+      .put(`/api/courses/${course._id}`)
+      .set("Authorization", `Bearer ${otherTrainerToken}`)
+      .send(coursePayload("Unauthorized update"));
+    const otherTrainerStatusChange = await request(app)
+      .patch(`/api/courses/${course._id}/published`)
+      .set("Authorization", `Bearer ${otherTrainerToken}`);
+
+    expect(ownerList.statusCode).toBe(200);
+    expect(ownerList.body.data.map((item) => item._id)).toContain(
+      course._id.toString(),
+    );
+    expect(otherTrainerList.statusCode).toBe(200);
+    expect(otherTrainerList.body.data).toHaveLength(0);
+    expect(otherTrainerUpdate.statusCode).toBe(403);
+    expect(otherTrainerStatusChange.statusCode).toBe(403);
+    expect(await Course.findById(course._id).select("title status")).toMatchObject({
+      title: "Owned Course",
+      status: "draft",
+    });
+
+    await User.deleteOne({ _id: otherTrainer._id });
   });
 
   test("rejects invalid course creation data", async () => {
