@@ -189,6 +189,15 @@ button:focus-visible {
   border-radius: 8px;
 }
 
+.course-filter input {
+  min-width: 220px;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .course-form {
   max-width: 620px;
   margin-bottom: 24px;

@@ -29,8 +29,7 @@ const enrollInCourse = async (req, res, next) => {
         // verifier apprenant est déja inscrit
         const existingEnrollment = await Enrollment.findOne({
             learner: req.user.id,
-            course: courseId,
-            status: "active"
+            course: course._id
         });
 
         if (existingEnrollment) {
@@ -50,7 +49,7 @@ const enrollInCourse = async (req, res, next) => {
         // Créer l'inscription
         const enrollment = await Enrollment.create({
             learner: req.user.id,
-            course: courseId
+            course: course._id
         });
         // envoyer email confirmation
         try {

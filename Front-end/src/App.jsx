@@ -67,6 +67,9 @@ function App() {
   const [learnerEnrollments, setLearnerEnrollments] = useState([]);
   const [learnerLoading, setLearnerLoading] = useState(false);
   const [learnerError, setLearnerError] = useState("");
+  const [learnerWarning, setLearnerWarning] = useState("");
+  const [learnerEnrollmentsLoaded, setLearnerEnrollmentsLoaded] =
+    useState(false);
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState("");
@@ -93,6 +96,8 @@ function App() {
     setLearnerEnrollments([]);
     setLearnerLoading(false);
     setLearnerError("");
+    setLearnerWarning("");
+    setLearnerEnrollmentsLoaded(false);
     setUsers([]);
     setUsersLoading(false);
     setUsersError("");
@@ -162,43 +167,98 @@ function App() {
     }
   }, [handleApiError, normalizeCourseStatus]);
 
-  const handleLoadLearnerEnrollments = useCallback(async () => {
+  const handleLoadLearnerEnrollments = useCallback(async ({ signal } = {}) => {
     setLearnerLoading(true);
     setLearnerError("");
 
     try {
-      const enrollments = await getMyEnrollmentsApi();
+      const enrollments = await getMyEnrollmentsApi({ signal });
 
-      const enrolledCourses = enrollments
-        .filter((enrollment) => enrollment.course)
-        .map((enrollment) => ({
-          ...enrollment.course,
-          id: enrollment.course.id || enrollment.course._id,
-          enrollmentStatus: enrollment.status,
-          progress: enrollment.progress || 0,
-        }));
+      if (!Array.isArray(enrollments)) {
+        throw new Error("Unexpected enrollment response.");
+      }
+
+      const validEnrollments = enrollments.filter((enrollment) => {
+        const course = enrollment?.course;
+        return (
+          course &&
+          typeof course === "object" &&
+          (course.id || course._id)
+        );
+      });
+      const enrolledCourses = validEnrollments.map((enrollment) => ({
+        ...enrollment.course,
+        id: enrollment.course.id || enrollment.course._id,
+        enrollmentStatus: enrollment.status,
+        progress: enrollment.progress ?? 0,
+      }));
+      const skippedCount = enrollments.length - validEnrollments.length;
+      const skippedLabel = skippedCount === 1 ? "record" : "records";
 
       setLearnerEnrollments(enrolledCourses);
+      setLearnerWarning(
+        skippedCount > 0
+          ? `${skippedCount} enrollment ${skippedLabel} did not include usable course details and could not be displayed.`
+          : ""
+      );
+      setLearnerEnrollmentsLoaded(true);
     } catch (error) {
+      if (signal?.aborted || error.code === "ERR_CANCELED") {
+        return;
+      }
+
       handleApiError(error);
+      if (error.response?.status === 401) return;
+
       setLearnerError(
         error.response?.data?.message ||
           "Unable to load your enrolled courses."
       );
     } finally {
-      setLearnerLoading(false);
+      if (!signal?.aborted) {
+        setLearnerLoading(false);
+      }
     }
   }, [handleApiError]);
+
+  const handleEnrollmentSuccess = useCallback((course, enrollment) => {
+    const courseId = course.id || course._id;
+    const enrolledCourse = {
+      ...course,
+      id: courseId,
+      enrollmentStatus: enrollment.status,
+      progress: enrollment.progress,
+    };
+
+    setLearnerEnrollments((currentEnrollments) => {
+      const existingIndex = currentEnrollments.findIndex(
+        (item) => String(item.id || item._id) === String(courseId)
+      );
+
+      if (existingIndex === -1) {
+        return [...currentEnrollments, enrolledCourse];
+      }
+
+      return currentEnrollments.map((item, index) =>
+        index === existingIndex ? { ...item, ...enrolledCourse } : item
+      );
+    });
+    setLearnerEnrollmentsLoaded(true);
+    setLearnerError("");
+  }, []);
 
   useEffect(() => {
     if (!currentUser) return;
 
+    const controller = new AbortController();
     let active = true;
     void Promise.resolve().then(() => {
       if (!active) return;
 
       if (currentUser.role === "learner") {
-        void handleLoadLearnerEnrollments();
+        void handleLoadLearnerEnrollments({
+          signal: controller.signal,
+        });
         return;
       }
 
@@ -207,6 +267,7 @@ function App() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [currentUser, handleLoadCourses, handleLoadLearnerEnrollments]);
 
@@ -217,6 +278,8 @@ function App() {
     setLearnerEnrollments([]);
     setLearnerLoading(false);
     setLearnerError("");
+    setLearnerWarning("");
+    setLearnerEnrollmentsLoaded(false);
     setUsers([]);
     setUsersLoading(false);
     setUsersError("");
@@ -363,6 +426,20 @@ function App() {
     <Routes>
       {/* Public routes */}
       <Route path="/courses" element={<PublicCourse />} />
+      <Route
+        path="/courses/:courseId"
+        element={
+          <CourseDetails
+            backPath="/courses"
+            enrollments={learnerEnrollments}
+            enrollmentsLoaded={learnerEnrollmentsLoaded}
+            enrollmentError={learnerError}
+            onEnrollmentSuccess={handleEnrollmentSuccess}
+            onRefreshEnrollments={handleLoadLearnerEnrollments}
+            onUnauthorized={handleLogout}
+          />
+        }
+      />
 
       <Route
         path="/login"
@@ -411,6 +488,7 @@ function App() {
                 courses={learnerEnrollments}
                 loading={learnerLoading}
                 error={learnerError}
+                warning={learnerWarning}
                 onRefreshCourses={handleLoadLearnerEnrollments}
                 onSelectCourse={(course) => {
                   console.log("Selected course:", course);
@@ -545,28 +623,6 @@ function App() {
             }
           />
         </Route>
-      </Route>
-
-      {/* Protected course details */}
-      <Route
-        element={
-          <ProtectedView allowedRoles={["admin", "trainer", "learner"]} />
-        }
-      >
-        <Route
-          path="/courses/:courseId"
-          element={
-            <CourseDetails
-              courses={
-                currentUser?.role === "learner"
-                  ? learnerEnrollments
-                  : courses
-              }
-              backPath={homePath}
-              onLogout={handleLogout}
-            />
-          }
-        />
       </Route>
 
       {/* Other routes */}
