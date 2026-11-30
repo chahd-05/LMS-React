@@ -77,6 +77,14 @@ function LearnerHome({
                 >
                   View Course
                 </Link>
+                {course.enrollmentStatus !== "completed" && (
+                  <Link
+                    className="btn btn-primary"
+                    to={`/learn/${course.id}/modules`}
+                  >
+                    Continue Learning
+                  </Link>
+                )}
               </article>
             ))}
           </div>

@@ -17,6 +17,7 @@ import TrainerLayout from "./components/layouts/TrainerLayout";
 import Courses from "./pages/admin/Courses";
 import Users from "./pages/admin/Users";
 import LearnerHome from "./pages/learner/LearnerHome";
+import LearningPlayer from "./pages/learner/LearningPlayer";
 import Login from "./pages/Login";
 import Forbidden from "./pages/Forbidden";
 import NotFound from "./pages/NotFound";
@@ -495,6 +496,17 @@ function App() {
                 }}
               />
             }
+          />
+        </Route>
+
+        <Route path="/learn" element={<LearnerLayout onLogout={handleLogout} />}>
+          <Route
+            path=":courseId/modules"
+            element={<LearningPlayer onUnauthorized={handleLogout} />}
+          />
+          <Route
+            path=":courseId/modules/:moduleId"
+            element={<LearningPlayer onUnauthorized={handleLogout} />}
           />
         </Route>
       </Route>
