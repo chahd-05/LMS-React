@@ -732,9 +732,9 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  * @swagger
  * /api/courses/{id}/{status}:
  *   patch:
- *     summary: Publish a course or return it to draft
+ *     summary: Change a course's publication status
  *     operationId: changeCourseStatus
- *     description: Only the trainer who owns the course can change its status. Publishing sets publishedAt. Returning to draft clears the date. If the course already has the requested status, returns 200 with an already-published or already-draft message and the unchanged course without saving. No request body is required.
+ *     description: Only the trainer who owns the course can change its status to published, draft, or archived. Publishing sets publishedAt; returning to draft clears it. No request body is required.
  *     tags: [Courses]
  *     security:
  *       - bearerAuth: []
@@ -749,10 +749,10 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  *       - in: path
  *         name: status
  *         required: true
- *         description: Use published to publish the course or draft to unpublish it.
+ *         description: Set the course to published, draft, or archived.
  *         schema:
  *           type: string
- *           enum: [published, draft]
+ *           enum: [published, draft, archived]
  *         example: published
  *     responses:
  *       200:
@@ -775,7 +775,7 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  *                       type: string
  *                     status:
  *                       type: string
- *                       enum: [published, draft]
+ *                       enum: [published, draft, archived]
  *                     publishedAt:
  *                       type: string
  *                       format: date-time
