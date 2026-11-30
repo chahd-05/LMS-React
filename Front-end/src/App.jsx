@@ -102,14 +102,41 @@ function App() {
     navigate("/login", { replace: true });
   };
 
-  const handleLoadCourses = async (role = currentUser?.role) => {
+  const handleLoadCourses = async (role) => {
+    if (role !== "trainer" && role !== "admin") {
+      setCoursesError("Unable to load courses for this user role.");
+      return;
+    }
+
     setCoursesLoading(true);
     setCoursesError("");
 
     try {
       const response = await getCoursesApi(role);
+      const responseData = response.data;
+      const responseCourses = responseData?.data;
+      const hasExpectedResponseShape =
+        role !== "trainer" || typeof responseData?.message === "string";
+      const hasCompleteCourses = Array.isArray(responseCourses) &&
+        responseCourses.every((course) => {
+          const rawStatus =
+            course?.status || course?.publicationStatus;
 
-      const coursesWithIds = response.data.map((course) => ({
+          return (
+            course &&
+            typeof course === "object" &&
+            (course.id || course._id) &&
+            ["draft", "published", "archived"].includes(
+              String(rawStatus || "").trim().toLowerCase()
+            )
+          );
+        });
+
+      if (!hasExpectedResponseShape || !hasCompleteCourses) {
+        throw new Error("Unexpected courses response.");
+      }
+
+      const coursesWithIds = responseCourses.map((course) => ({
         ...course,
         id: course.id || course._id,
         status: normalizeCourseStatus(course),
@@ -222,7 +249,7 @@ function App() {
     try {
       const response = await getUsersApi();
 
-      const usersWithIds = response.data.map((user) => ({
+      const usersWithIds = response.data.data.map((user) => ({
         ...user,
         id: user.id || user._id,
       }));
@@ -291,6 +318,32 @@ function App() {
   const handleUpdateCourseStatus = async (courseId, status) => {
     try {
       const response = await updateCourseStatusApi(courseId, status);
+      const updatedCourse = response.data?.data;
+      const updatedCourseId = updatedCourse?.id || updatedCourse?._id;
+
+      if (!updatedCourse || String(updatedCourseId) !== String(courseId)) {
+        throw new Error("The course status response was invalid.");
+      }
+
+      const normalizedStatus = normalizeCourseStatus(updatedCourse);
+      if (normalizedStatus !== status) {
+        throw new Error("The server returned an unexpected course status.");
+      }
+
+      const courseWithUpdatedStatus = {
+        ...updatedCourse,
+        id: updatedCourseId,
+        status: normalizedStatus,
+      };
+
+      setCourses((currentCourses) =>
+        currentCourses.map((course) =>
+          String(course.id || course._id) === String(courseId)
+            ? { ...course, ...courseWithUpdatedStatus }
+            : course
+        )
+      );
+
       return response.data;
     } catch (error) {
       handleApiError(error);
@@ -388,7 +441,7 @@ function App() {
                   courses={courses}
                   loading={coursesLoading}
                   error={coursesError}
-                  onRefreshCourses={handleLoadCourses}
+                  onRefreshCourses={() => handleLoadCourses("trainer")}
                   canManageCourses={true}
                   onCreateCourse={handleCreateCourse}
                   onUpdateCourse={handleUpdateCourse}
@@ -428,7 +481,7 @@ function App() {
                 <nav className="page-navigation">
                   <Link
                     to="/admin/courses"
-                    onClick={() => handleLoadCourses()}
+                    onClick={() => handleLoadCourses("admin")}
                   >
                     Courses
                   </Link>
@@ -445,7 +498,7 @@ function App() {
                   courses={courses}
                   loading={coursesLoading}
                   error={coursesError}
-                  onRefreshCourses={handleLoadCourses}
+                  onRefreshCourses={() => handleLoadCourses("admin")}
                   canManageCourses={true}
                   onCreateCourse={handleCreateCourse}
                   onUpdateCourse={handleUpdateCourse}
@@ -468,7 +521,7 @@ function App() {
                 <nav className="page-navigation">
                   <Link
                     to="/admin/courses"
-                    onClick={() => handleLoadCourses()}
+                    onClick={() => handleLoadCourses("admin")}
                   >
                     Courses
                   </Link>

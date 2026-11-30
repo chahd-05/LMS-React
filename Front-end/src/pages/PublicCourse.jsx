@@ -9,27 +9,49 @@ function PublicCourse() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
     const fetchCourses = async () => {
+      setLoading(true);
+      setError("");
+
       try {
-        const response = await getCoursesApi();
-        const data = response.data;
+        const response = await getCoursesApi({
+          signal: controller.signal,
+        });
+        const coursesList = response.data?.data;
 
-        const coursesList = Array.isArray(data)
-          ? data
-          : data.courses || data.data || [];
+        if (!Array.isArray(coursesList)) {
+          throw new Error("Unexpected course catalog response.");
+        }
 
-        setCourses(coursesList);
+        if (active) {
+          setCourses(coursesList);
+        }
       } catch (err) {
+        if (!active || controller.signal.aborted || err.code === "ERR_CANCELED") {
+          return;
+        }
+
         setError(
           err.response?.data?.message ||
-          "Unable to load courses. Please try again."
+            err.message ||
+            "Unable to load courses. Please try again."
         );
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchCourses();
+    void fetchCourses();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, []);
 
   return (

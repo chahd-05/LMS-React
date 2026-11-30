@@ -21,8 +21,8 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
-export const getCoursesApi = () => {
-  return client.get("/courses");
+export const getCoursesApi = ({ signal } = {}) => {
+  return client.get("/courses", { signal });
 };
 
 export default client;

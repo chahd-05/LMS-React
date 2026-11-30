@@ -9,7 +9,11 @@ export const getCoursesApi = (role) => {
     return client.get("/trainer/courses");
   }
 
-  return client.get("/courses");
+  throw new Error(`Unsupported course role: ${String(role)}`);
+};
+
+export const getCourseByIdApi = (courseId, { signal } = {}) => {
+  return client.get(`/courses/${courseId}`, { signal });
 };
 
 export const createCourseApi = (courseData) => {
