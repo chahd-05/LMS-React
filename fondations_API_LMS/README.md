@@ -53,7 +53,7 @@ Uploads have no configured Docker volume and can be lost when the API container 
 2. Log in at `POST /api/auth/login` with email and password.
 3. Paste the returned token into Swagger's **Authorize** dialog. Protected requests use `Authorization: Bearer <token>`.
 4. List published courses, enroll, then list published modules and resources.
-5. Mark resources consulted before completing their module. Complete the published module at `order - 1` first when one exists.
+5. Mark resources consulted before completing their module. Complete published modules in their returned order; every earlier published module must be completed first.
 6. Read course progress or resume information to calculate and save the enrollment percentage.
 
 Trainer routes require an existing trainer account. There is no public role-promotion endpoint. The admin role exists but is not automatically allowed on trainer-only routes.
@@ -85,13 +85,15 @@ Swagger describes request bodies, parameters, authentication and responses. Path
 | POST | `/api/courses/:courseId/modules` | Trainer; create module |
 | PUT, DELETE | `/api/courses/modules/:moduleId` | Trainer; update or delete module |
 | PATCH | `/api/courses/modules/:moduleId/status/:status` | Owning trainer; module status |
-| GET | `/api/modules/:id/resources` | Public resource list |
+| GET | `/api/modules/:id/resources` | Learner with active enrollment and module access; owning trainer or admin |
+| GET | `/api/modules/:id/resources/progress` | Learner; own per-resource consultation status for an accessible module |
+| GET | `/api/modules/:moduleId/resources/:resourceId/file` | Learner with module access; owning trainer or admin; uploaded PDF/image stream |
 | POST | `/api/modules/:id/resources` | Trainer; create URL resource |
 | PUT, DELETE | `/api/modules/:id/resources/:resourceId` | Trainer; update or delete resource |
 | POST | `/api/modules/:id/resources/upload` | Owning trainer; PDF, JPEG or PNG up to 5 MiB |
 | POST | `/api/courses/:courseId/enroll` | Authenticated; enroll in published course |
 | GET | `/api/enrollments/me` | Authenticated; own enrollments |
-| POST | `/api/modules/:resourceId/consult` | Active enrollment; record resource consultation |
+| POST | `/api/modules/:resourceId/consult` | Learner with active enrollment; consult only accessible-module resources |
 | POST | `/api/modules/:moduleId/complete` | Active enrollment; complete module |
 | GET | `/api/courses/:courseId/progress` | Active or completed enrollment; calculate progress |
 | GET | `/api/courses/:courseId/resume` | Active or completed enrollment; current and next module |
@@ -106,9 +108,9 @@ Swagger describes request bodies, parameters, authentication and responses. Path
 - Module creation, update and deletion check the trainer role without course ownership. Creation does not check course existence. URL resource creation, update and deletion also check role without ownership.
 - Module status updates require a complete module body because the route uses the creation validator, although the controller only changes status from the URL.
 - Course deletion is blocked when modules or enrollments exist. Resource deletion is blocked when learner progress exists. Module deletion has no dependency check or cascade cleanup.
-- Consultation, completion and module listing require active enrollment. Progress and resume also accept completed enrollment.
+- Learner resource listing, resource progress, consultation and completion require active enrollment. Learners can access completed modules and the first unfinished published module; later modules remain locked. Course progress and resume also accept completed enrollment.
 - The error handler accepts both `error.statusCode` and `error.status`. Expected progress/resume/trainer failures preserve their declared 403 or 404 status; unexpected server errors use a generic message. See [the draft error contract](docs/error-contract.md).
-- Uploaded resource URLs are local storage paths; no file-download route is exposed.
+- Uploaded resource files are stored under `uploads/`. API resource responses do not expose their filesystem paths; authenticated file streaming checks learner module access or trainer course ownership. The public course catalogue remains unchanged.
 - Response shapes vary: most wrap results in `data`, enrollment creation uses `enrollment`, and listing your enrollments returns an array directly.
 
 ## Tests
