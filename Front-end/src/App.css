@@ -283,6 +283,15 @@ button {
   border-radius: 8px;
 }
 
+.learning-resource-document {
+  display: block;
+  width: 100%;
+  min-height: 65vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: white;
+}
+
 .learning-resource-actions {
   align-items: center;
   justify-content: space-between;

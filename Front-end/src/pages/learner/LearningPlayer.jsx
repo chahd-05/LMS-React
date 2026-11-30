@@ -9,8 +9,10 @@ import {
   consultResourceApi,
   getCourseModulesApi,
   getCourseProgressApi,
+  getModuleResourceProgressApi,
   getCourseResumeApi,
   getModuleResourcesApi,
+  getResourceFileApi,
 } from "../../services/learning/api";
 
 const isObjectId = (id) => /^[a-f\d]{24}$/i.test(id || "");
@@ -117,25 +119,140 @@ function readResources(response, moduleId) {
   });
 }
 
+function readResourceProgress(response, moduleId, resources) {
+  const progress = response?.data?.data;
+  if (
+    String(response?.data?.moduleId).toLowerCase() !== moduleId.toLowerCase() ||
+    !Array.isArray(progress) ||
+    progress.length !== resources.length
+  ) {
+    throw new Error("The server returned unexpected resource progress.");
+  }
+
+  const resourceIds = new Set(resources.map((resource) => resource.id.toLowerCase()));
+  const progressByResource = {};
+
+  for (const item of progress) {
+    const resourceId = String(item.resourceId || "").toLowerCase();
+    if (
+      !resourceIds.has(resourceId) ||
+      typeof item.consulted !== "boolean" ||
+      Object.hasOwn(progressByResource, resourceId)
+    ) {
+      throw new Error("The server returned invalid resource progress.");
+    }
+    progressByResource[resourceId] = item.consulted;
+  }
+
+  return progressByResource;
+}
+
 function isHttpUrl(value) {
   return /^https?:\/\//i.test(value || "");
 }
 
-function ResourceContent({ resource }) {
+function UploadedResourceContent({ moduleId, resource, onUnauthorized }) {
+  const requestKey = `${moduleId}:${resource.id}`;
+  const [fileState, setFileState] = useState({
+    requestKey: "",
+    url: "",
+    error: "",
+  });
+  const currentFileState =
+    fileState.requestKey === requestKey ? fileState : null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    let objectUrl = "";
+
+    getResourceFileApi(moduleId, resource.id, {
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(response.data);
+        setFileState({ requestKey, url: objectUrl, error: "" });
+      })
+      .catch((error) => {
+        if (!active || controller.signal.aborted || error.code === "ERR_CANCELED") {
+          return;
+        }
+        if (error.response?.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        setFileState({
+          requestKey,
+          url: "",
+          error:
+            error.response?.data?.message ||
+            "Unable to load this uploaded resource.",
+        });
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [moduleId, onUnauthorized, requestKey, resource.id]);
+
+  if (!currentFileState) {
+    return <p role="status">Loading protected resource...</p>;
+  }
+
+  if (currentFileState.error) {
+    return <ErrorMessage message={currentFileState.error} />;
+  }
+
+  if (!currentFileState.url) {
+    return <p role="status">Preparing protected resource...</p>;
+  }
+
+  if (resource.type === "image") {
+    return (
+      <img
+        className="learning-resource-media"
+        src={currentFileState.url}
+        alt={resource.originalName || "Course resource"}
+      />
+    );
+  }
+
+  if (resource.type === "document") {
+    return (
+      <iframe
+        className="learning-resource-document"
+        src={currentFileState.url}
+        title={resource.originalName || "Course document"}
+      />
+    );
+  }
+
+  return <p role="status">This uploaded resource type is not supported.</p>;
+}
+
+function ResourceContent({ moduleId, resource, onUnauthorized }) {
+  if (resource.fileAvailable) {
+    return (
+      <UploadedResourceContent
+        moduleId={moduleId}
+        resource={resource}
+        onUnauthorized={onUnauthorized}
+      />
+    );
+  }
+
   const url = typeof resource.url === "string" ? resource.url.trim() : "";
   const title =
     resource.originalName ||
     `${resource.type || "Resource"} ${resource.order || ""}`.trim();
 
-  if (!url) {
-    return <p role="status">This resource does not have a URL yet.</p>;
-  }
-
-  if (!isHttpUrl(url)) {
+  if (!url || !isHttpUrl(url)) {
     return (
       <p role="status">
-        This resource uses a local API file path. The backend does not expose a
-        file-download route, so it cannot be opened here.
+        This resource has no external URL or available uploaded file.
       </p>
     );
   }
@@ -319,8 +436,18 @@ function LearningPlayer({ onUnauthorized }) {
           { signal: controller.signal }
         );
         const resources = readResources(resourcesResponse, selectedModule.id);
+        const resourceProgressResponse = await getModuleResourceProgressApi(
+          selectedModule.id,
+          { signal: controller.signal }
+        );
+        const resourceProgress = readResourceProgress(
+          resourceProgressResponse,
+          selectedModule.id,
+          resources
+        );
 
         if (active) {
+          setConsultedResources(resourceProgress);
           setPageState({
             loading: false,
             error: "",
@@ -422,7 +549,7 @@ function LearningPlayer({ onUnauthorized }) {
 
       setConsultedResources((current) => ({
         ...current,
-        [currentResource.id]: true,
+        [currentResource.id.toLowerCase()]: true,
       }));
       setResourceAction({
         loadingId: "",
@@ -431,7 +558,17 @@ function LearningPlayer({ onUnauthorized }) {
       });
 
       try {
-        const progressResponse = await getCourseProgressApi(courseId);
+        const [resourceProgressResponse, progressResponse] = await Promise.all([
+          getModuleResourceProgressApi(data.module.id),
+          getCourseProgressApi(courseId),
+        ]);
+        setConsultedResources(
+          readResourceProgress(
+            resourceProgressResponse,
+            data.module.id,
+            data.resources
+          )
+        );
         const updatedProgress = progressResponse?.data?.data;
         readProgress(updatedProgress);
         setPageState((current) => ({
@@ -501,7 +638,6 @@ function LearningPlayer({ onUnauthorized }) {
             }
           : current.data,
       }));
-      setConsultedResources({});
       setModuleAction({
         loading: false,
         error: "",
@@ -700,7 +836,11 @@ function LearningPlayer({ onUnauthorized }) {
                           {selectedResourceIndex + 1} of {data.resources.length}
                         </span>
                       </header>
-                      <ResourceContent resource={currentResource} />
+                      <ResourceContent
+                        moduleId={data.module.id}
+                        resource={currentResource}
+                        onUnauthorized={onUnauthorized}
+                      />
                       <div className="learning-resource-actions">
                         {currentModuleStatus !== "completed" && (
                           <Button
@@ -741,11 +881,8 @@ function LearningPlayer({ onUnauthorized }) {
                         </div>
                       </div>
                       <p className="learning-api-note">
-                        The API stores resource progress as “consulted” but does
-                        not return per-resource progress when the page is
-                        reloaded. A successful response is shown for this visit;
-                        the backend accepts repeated consultation requests
-                        idempotently.
+                        Resource consultation state is loaded from the backend
+                        and restored when you return to this module.
                       </p>
                       {resourceAction.message && (
                         <p role="status">{resourceAction.message}</p>
