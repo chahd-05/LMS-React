@@ -130,6 +130,37 @@ For standard local MongoDB use port `27017`. Run only enrollment tests with:
 npm test -- tests/enrollment.test.js
 ```
 
+## LF-46 isolated browser fixture
+
+Use the dedicated fixture script for Learning Player verification. It reads only
+`MONGO_TEST_URI`, requires the URI database path and connected database name to
+be exactly `lms_test`, and does not use or fall back to `MONGO_URI`. It creates
+tagged learner/trainer accounts, one published course, two ordered published
+modules, three external link/video resources, and one active enrollment. It
+does not create progress or quiz records, so module 1 is accessible and module
+2 starts locked.
+
+From this directory in PowerShell:
+
+```powershell
+$env:MONGO_TEST_URI = "mongodb://127.0.0.1:27017/lms_test"
+node .\scripts\seedLf46TestData.js seed
+```
+
+The script prints both test accounts' login credentials, all IDs, and a run ID.
+It stores a manifest without passwords under the operating system temp directory.
+After testing, remove only that run's fixture and learner progress created while
+testing with:
+
+```powershell
+node .\scripts\seedLf46TestData.js cleanup <runId>
+```
+
+Cleanup uses the exact manifest IDs, preserves extra modules/resources and
+unrelated learner data, and refuses to proceed if related records have been
+added or reassigned. Keep `MONGO_TEST_URI` pointed at `lms_test` for both
+commands. Do not use the legacy `npm run seed` command for this fixture.
+
 ## Legacy seed script
 
 `npm run seed` is not a required setup step. It deletes all courses, modules and resources in `MONGO_URI` before inserting samples. The samples currently omit the required course `trainer`, so insertion fails against the current schema. Update the script before using it; it also does not reset enrollment or progress records.
