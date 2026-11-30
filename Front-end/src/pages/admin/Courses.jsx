@@ -5,6 +5,24 @@ import Button from "../../components/common/Button";
 import Loading from "../../components/common/Loading";
 import ErrorMessage from "../../components/common/ErrorMessage";
 
+const getSubmissionError = (error, fallback) => {
+  const validationErrors = error.response?.data?.errors;
+  const validationMessage = Array.isArray(validationErrors)
+    ? validationErrors
+      .map(({ field, message }) => `${field}: ${message}`)
+      .join(" ")
+    : "";
+
+  return {
+    status: error.response?.status ?? error.status,
+    message:
+      validationMessage ||
+      error.response?.data?.message ||
+      error.message ||
+      fallback,
+  };
+};
+
 function Courses({
   courses = [],
   loading = false,
@@ -124,7 +142,12 @@ function Courses({
     if (!["beginner", "intermediate", "advanced"].includes(level)) {
       nextErrors.level = "Select a valid level.";
     }
-    if (!estimatedDuration || Number(estimatedDuration) < 1) {
+    const duration = Number(estimatedDuration);
+    if (
+      !estimatedDuration ||
+      !Number.isFinite(duration) ||
+      duration < 1
+    ) {
       nextErrors.estimatedDuration =
         "Estimated duration must be at least 1.";
     }
@@ -160,12 +183,16 @@ function Courses({
       setCourseSuccess("Course created successfully.");
       await onRefreshCourses?.();
     } catch (submissionError) {
-      if (submissionError.status === 400) {
-        setCourseError("Please check the entered course information.");
-      } else if (submissionError.status === 409) {
+      const { status, message } = getSubmissionError(
+        submissionError,
+        "Unable to create the course.",
+      );
+      if (status === 400) {
+        setCourseError(message);
+      } else if (status === 409) {
         setCourseError("This course conflicts with existing course data.");
       } else {
-        setCourseError(submissionError.message || "Unable to create the course.");
+        setCourseError(message);
       }
     } finally {
       setCourseLoading(false);
@@ -186,14 +213,18 @@ function Courses({
       setCourseSuccess("Course updated successfully.");
       await onRefreshCourses?.();
     } catch (submissionError) {
-      if (submissionError.status === 400) {
-        setCourseError("Please check the entered course information.");
-      } else if (submissionError.status === 404) {
+      const { status, message } = getSubmissionError(
+        submissionError,
+        "Unable to update the course.",
+      );
+      if (status === 400) {
+        setCourseError(message);
+      } else if (status === 404) {
         setCourseError("This course no longer exists.");
-      } else if (submissionError.status === 409) {
+      } else if (status === 409) {
         setCourseError("This course conflicts with existing course data.");
       } else {
-        setCourseError(submissionError.message || "Unable to update the course.");
+        setCourseError(message);
       }
     } finally {
       setCourseLoading(false);
@@ -421,10 +452,12 @@ function Courses({
       )}
 
       {courses.length === 0 ? (
-        <div className="empty-state">
-          <h2>No courses yet</h2>
-          <p>There are currently no courses to display.</p>
-        </div>
+        !error && (
+          <div className="empty-state">
+            <h2>No courses yet</h2>
+            <p>There are currently no courses to display.</p>
+          </div>
+        )
       ) : (
         <>
           <div className="courses-toolbar">
