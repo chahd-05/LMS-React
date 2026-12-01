@@ -31,6 +31,7 @@ function Courses({
   onRefreshCourses,
   onUpdateCourse,
   onUpdateCourseStatus,
+  onOpenBuilder,
   canManageCourses = false,
 }) {
   const navigate = useNavigate();
@@ -524,6 +525,14 @@ function Courses({
                       </Button>
                       {canManageCourses && (
                         <div className="course-card-actions">
+                          {onOpenBuilder && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenBuilder(course.id || course._id)}
+                            >
+                              Build course
+                            </Button>
+                          )}
                           <Button
                             variant="secondary"
                             onClick={() => openEditForm(course)}
