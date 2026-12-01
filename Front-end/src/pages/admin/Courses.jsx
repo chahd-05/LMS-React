@@ -32,6 +32,7 @@ function Courses({
   onUpdateCourse,
   onUpdateCourseStatus,
   onOpenBuilder,
+  onOpenLearners,
   canManageCourses = false,
 }) {
   const navigate = useNavigate();
@@ -531,6 +532,14 @@ function Courses({
                               onClick={() => onOpenBuilder(course.id || course._id)}
                             >
                               Build course
+                            </Button>
+                          )}
+                          {onOpenLearners && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenLearners(course.id || course._id)}
+                            >
+                              View learners
                             </Button>
                           )}
                           <Button
