@@ -1,6 +1,35 @@
 const Module = require("../models/Module");
 const Course = require("../models/Course");
 
+const getTrainerCourseModules = async (req, res, next) => {
+    try {
+        const course = await Course.findById(req.params.courseId);
+        if (!course) {
+            return res.status(404).json({
+                status: 404,
+                message: "Course not found"
+            });
+        }
+
+        if (!course.trainer || course.trainer.toString() !== req.user.id) {
+            return res.status(403).json({
+                status: 403,
+                message: "Forbidden"
+            });
+        }
+
+        const modules = await Module.find({ course: course._id })
+            .sort({ order: 1, _id: 1 });
+
+        res.status(200).json({
+            count: modules.length,
+            data: modules
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 const getModulesByCourse = async (req, res, next) => {
     try {
         const modules = await Module.find({
@@ -19,6 +48,21 @@ const getModulesByCourse = async (req, res, next) => {
 
 const createModule = async (req, res, next) => {
     try {
+        const course = await Course.findById(req.params.courseId);
+        if (!course) {
+            return res.status(404).json({
+                status: 404,
+                message: "Course not found"
+            });
+        }
+
+        if (!course.trainer || course.trainer.toString() !== req.user.id) {
+            return res.status(403).json({
+                status: 403,
+                message: "Forbidden"
+            });
+        }
+
         const {
             title,
             description,
@@ -74,29 +118,39 @@ const createModule = async (req, res, next) => {
 
 const updateModule = async (req, res, next) => {
     try {
-        const { title, description, order, estimatedDuration, status } = req.body;
-
-        const module = await Module.findByIdAndUpdate(
-            req.params.moduleId,
-            {
-                title,
-                description,
-                order,
-                estimatedDuration,
-                status
-            },
-            {
-                new: true,
-                runValidators: true
-            }
-        );
-
+        const module = await Module.findById(req.params.moduleId);
         if (!module) {
             return res.status(404).json({
                 status: 404,
                 message: "Module introuvable"
             });
         }
+
+        const course = await Course.findById(module.course);
+        if (!course) {
+            return res.status(404).json({
+                status: 404,
+                message: "Course not found"
+            });
+        }
+
+        if (!course.trainer || course.trainer.toString() !== req.user.id) {
+            return res.status(403).json({
+                status: 403,
+                message: "Forbidden"
+            });
+        }
+
+        const { title, description, order, estimatedDuration, status } = req.body;
+
+        module.title = title;
+        module.description = description;
+        module.order = order;
+        module.estimatedDuration = estimatedDuration;
+        if (status !== undefined) {
+            module.status = status;
+        }
+        await module.save();
 
         res.status(200).json({
             message: "Module modifié avec succès",
@@ -111,16 +165,30 @@ const updateModule = async (req, res, next) => {
 
 const deleteModule = async (req, res, next) => {
     try {
-        const module = await Module.findByIdAndDelete(
-            req.params.moduleId
-        );
-
+        const module = await Module.findById(req.params.moduleId);
         if (!module) {
             return res.status(404).json({
                 status: 404,
                 message: "Module introuvable"
             });
         }
+
+        const course = await Course.findById(module.course);
+        if (!course) {
+            return res.status(404).json({
+                status: 404,
+                message: "Course not found"
+            });
+        }
+
+        if (!course.trainer || course.trainer.toString() !== req.user.id) {
+            return res.status(403).json({
+                status: 403,
+                message: "Forbidden"
+            });
+        }
+
+        await module.deleteOne();
 
         res.status(200).json({
             message: "Module supprimé avec succès"
@@ -158,7 +226,7 @@ const changeModuleStatus = async (req, res, next) => {
       return next(error);
     }
 
-    if (course.trainer.toString() !== req.user.id) {
+    if (!course.trainer || course.trainer.toString() !== req.user.id) {
       const error = new Error(
         "You are not authorized to change this module's status",
       );
@@ -192,6 +260,7 @@ const changeModuleStatus = async (req, res, next) => {
 };
 
 module.exports = {
+    getTrainerCourseModules,
     getModulesByCourse,
     createModule,
     updateModule,
