@@ -7,7 +7,10 @@ const { uploadResourceSchema } = require("../validators/resourceValidator");
 const {
   assertLearnerModuleAccessible,
 } = require("../services/courseModuleProgressionService");
-const { serializeResource } = require("../utils/resourceFiles");
+const {
+  getUploadedResourcePath,
+  serializeResource,
+} = require("../utils/resourceFiles");
 
 const assertTrainerOwnsModuleCourse = async (module, trainerId) => {
   const course = await Course.findById(module.course);
@@ -57,6 +60,8 @@ const createResource = async (req, res, next) => {
       error.statusCode = 404;
       return next(error);
     }
+
+    await assertTrainerOwnsModuleCourse(module, req.user.id);
 
     const { type, url, order } = req.body;
     const resource = await Resource.create({
@@ -160,9 +165,18 @@ const uploadResource = async (req, res, next) => {
 
 const updateResource = async (req, res, next) => {
   try {
+    const module = await Module.findById(req.params.id);
+    if (!module) {
+      const error = new Error("Module not found");
+      error.statusCode = 404;
+      return next(error);
+    }
+
+    await assertTrainerOwnsModuleCourse(module, req.user.id);
+
     const resource = await Resource.findOne({
       _id: req.params.resourceId,
-      module: req.params.id,
+      module: module._id,
     });
     if (!resource) {
       const error = new Error("Resource not found in this module");
@@ -188,9 +202,18 @@ const updateResource = async (req, res, next) => {
 
 const deleteResource = async (req, res, next) => {
   try {
+    const module = await Module.findById(req.params.id);
+    if (!module) {
+      const error = new Error("Module not found");
+      error.statusCode = 404;
+      return next(error);
+    }
+
+    await assertTrainerOwnsModuleCourse(module, req.user.id);
+
     const resource = await Resource.findOne({
       _id: req.params.resourceId,
-      module: req.params.id,
+      module: module._id,
     });
     if (!resource) {
       const error = new Error("Resource not found in this module");
@@ -203,6 +226,15 @@ const deleteResource = async (req, res, next) => {
       const error = new Error("Cannot delete resource with associated learner progress");
       error.statusCode = 409;
       return next(error);
+    }
+
+    const uploadedFilePath = getUploadedResourcePath(resource.url);
+    if (uploadedFilePath) {
+      try {
+        await unlink(uploadedFilePath);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     }
 
     await resource.deleteOne();
