@@ -108,7 +108,7 @@ router.get(
 
 /**
  * @swagger
- * /api/courses/{id}/modules:
+ * /api/courses/{courseId}/modules:
  *   get:
  *     security:
  *       - bearerAuth: []
@@ -118,7 +118,7 @@ router.get(
  *       - Modules
  *     parameters:
  *       - in: path
- *         name: id
+ *         name: courseId
  *         required: true
  *         schema:
  *           type: string
@@ -142,19 +142,18 @@ router.get("/:id/modules", authenticate, checkEnrollment, getModulesByCourse);
 
 /**
  * @swagger
- * /api/courses/{id}/modules:
+ * /api/courses/{courseId}/modules:
  *   post:
  *     summary: Create a module
  *     description: >-
- *       Trainer role required. Checks duplicate title and order within the course. Currently does not
- *       check course existence or ownership.
+ *       Requires the trainer who owns an existing course. Checks duplicate title and order within the course.
  *     tags:
  *       - Modules
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: path
- *         name: id
+ *         name: courseId
  *         required: true
  *         schema:
  *           type: string
@@ -167,7 +166,9 @@ router.get("/:id/modules", authenticate, checkEnrollment, getModulesByCourse);
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
+ *       '404':
+ *         description: Course not found.
  *       '409':
  *         description: Title or order already exists.
  *       '500':
@@ -222,7 +223,7 @@ router.post(
  * /api/courses/modules/{moduleId}:
  *   put:
  *     summary: Update a module
- *     description: Trainer role required; course ownership is not checked. Supply all required module fields.
+ *     description: Requires the trainer who owns the module's course. Supply all required module fields.
  *     tags:
  *       - Modules
  *     security:
@@ -242,9 +243,9 @@ router.post(
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       '404':
- *         description: Module not found.
+ *         description: Module or associated course not found.
  *       '500':
  *         description: Internal server error.
  *     requestBody:
@@ -298,7 +299,7 @@ router.put(
  *   delete:
  *     summary: Delete a module
  *     description: >-
- *       Trainer role required; course ownership is not checked. Deletes only the module document,
+ *       Requires the trainer who owns the module's course. Deletes only the module document,
  *       without checking or removing related resources or progress.
  *     tags:
  *       - Modules
@@ -319,9 +320,9 @@ router.put(
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       '404':
- *         description: Module not found.
+ *         description: Module or associated course not found.
  *       '500':
  *         description: Internal server error.
  */
