@@ -11,6 +11,7 @@ const {
     getCourseLearners,
     getLearnerProgress
 } = require("../controllers/trainerProgressController");
+const { getTrainerCourseModules } = require("../controllers/moduleController");
 
 const router = express.Router();
 
@@ -49,6 +50,41 @@ router.get("/courses",
     authenticate,
     authorize(roles.TRAINER),
     getMyCourses
+);
+
+/**
+ * @swagger
+ * /api/trainer/courses/{courseId}/modules:
+ *   get:
+ *     summary: List modules for an owned course
+ *     description: Returns all modules, including drafts, ordered by their course order. Requires the owning trainer.
+ *     tags: [Trainer]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: courseId
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: MongoDB ObjectId.
+ *     responses:
+ *       '200':
+ *         description: Returns module count and module documents in data.
+ *       '401':
+ *         description: Missing, invalid, or expired Bearer token.
+ *       '403':
+ *         description: The authenticated trainer does not own the course.
+ *       '404':
+ *         description: Course not found.
+ *       '500':
+ *         description: Internal server error.
+ */
+router.get(
+    "/courses/:courseId/modules",
+    authenticate,
+    authorize(roles.TRAINER),
+    getTrainerCourseModules
 );
 
 /**

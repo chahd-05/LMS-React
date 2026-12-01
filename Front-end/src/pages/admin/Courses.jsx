@@ -1,9 +1,27 @@
-
 import { useState } from "react";
+import { useNavigate } from "react-router";
 
 import Button from "../../components/common/Button";
 import Loading from "../../components/common/Loading";
 import ErrorMessage from "../../components/common/ErrorMessage";
+
+const getSubmissionError = (error, fallback) => {
+  const validationErrors = error.response?.data?.errors;
+  const validationMessage = Array.isArray(validationErrors)
+    ? validationErrors
+      .map(({ field, message }) => `${field}: ${message}`)
+      .join(" ")
+    : "";
+
+  return {
+    status: error.response?.status ?? error.status,
+    message:
+      validationMessage ||
+      error.response?.data?.message ||
+      error.message ||
+      fallback,
+  };
+};
 
 function Courses({
   courses = [],
@@ -13,8 +31,11 @@ function Courses({
   onRefreshCourses,
   onUpdateCourse,
   onUpdateCourseStatus,
+  onOpenBuilder,
+  onOpenLearners,
   canManageCourses = false,
 }) {
+  const navigate = useNavigate();
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -30,7 +51,7 @@ function Courses({
   const [courseLoading, setCourseLoading] = useState(false);
   const [courseSuccess, setCourseSuccess] = useState("");
   const [courseError, setCourseError] = useState("");
-  const [selectedCourseId, setSelectedCourseId] = useState(null);
+
 
   const getCourseStatus = (course) => {
     const rawStatus =
@@ -68,17 +89,6 @@ function Courses({
     setStatusFilter("all");
   };
 
-  const selectedCourse = courses.find(
-    (course) => String(course.id) === selectedCourseId
-  );
-
-  const openCourseDetails = (course) => {
-    setSelectedCourseId(String(course.id));
-  };
-
-  const closeCourseDetails = () => {
-    setSelectedCourseId(null);
-  };
 
   const clearForm = () => {
     setTitle("");
@@ -134,7 +144,12 @@ function Courses({
     if (!["beginner", "intermediate", "advanced"].includes(level)) {
       nextErrors.level = "Select a valid level.";
     }
-    if (!estimatedDuration || Number(estimatedDuration) < 1) {
+    const duration = Number(estimatedDuration);
+    if (
+      !estimatedDuration ||
+      !Number.isFinite(duration) ||
+      duration < 1
+    ) {
       nextErrors.estimatedDuration =
         "Estimated duration must be at least 1.";
     }
@@ -170,12 +185,16 @@ function Courses({
       setCourseSuccess("Course created successfully.");
       await onRefreshCourses?.();
     } catch (submissionError) {
-      if (submissionError.status === 400) {
-        setCourseError("Please check the entered course information.");
-      } else if (submissionError.status === 409) {
+      const { status, message } = getSubmissionError(
+        submissionError,
+        "Unable to create the course.",
+      );
+      if (status === 400) {
+        setCourseError(message);
+      } else if (status === 409) {
         setCourseError("This course conflicts with existing course data.");
       } else {
-        setCourseError(submissionError.message || "Unable to create the course.");
+        setCourseError(message);
       }
     } finally {
       setCourseLoading(false);
@@ -196,14 +215,18 @@ function Courses({
       setCourseSuccess("Course updated successfully.");
       await onRefreshCourses?.();
     } catch (submissionError) {
-      if (submissionError.status === 400) {
-        setCourseError("Please check the entered course information.");
-      } else if (submissionError.status === 404) {
+      const { status, message } = getSubmissionError(
+        submissionError,
+        "Unable to update the course.",
+      );
+      if (status === 400) {
+        setCourseError(message);
+      } else if (status === 404) {
         setCourseError("This course no longer exists.");
-      } else if (submissionError.status === 409) {
+      } else if (status === 409) {
         setCourseError("This course conflicts with existing course data.");
       } else {
-        setCourseError(submissionError.message || "Unable to update the course.");
+        setCourseError(message);
       }
     } finally {
       setCourseLoading(false);
@@ -213,12 +236,21 @@ function Courses({
   const handleStatusChange = async (course, status) => {
     if (courseLoading) return;
 
+    const courseId = course.id || course._id;
+    if (!courseId) {
+      setCourseError("Unable to change course status: course ID is missing.");
+      return;
+    }
+
+    const currentStatus = getCourseStatus(course);
     const action =
       status === "archived"
         ? "archive"
-        : status === "draft"
-          ? "unpublish"
-          : "publish";
+        : status === "draft" && currentStatus === "archived"
+          ? "restore"
+          : status === "draft"
+            ? "unpublish"
+            : "publish";
 
     if (!window.confirm(`Do you want to ${action} this course?`)) return;
 
@@ -227,25 +259,31 @@ function Courses({
     setCourseError("");
 
     try {
-      await onUpdateCourseStatus(course.id, status);
+      await onUpdateCourseStatus(courseId, status);
       setCourseSuccess(
         status === "archived"
           ? "Course archived successfully."
           : status === "draft"
-            ? "Course unpublished successfully."
+            ? currentStatus === "archived"
+              ? "Course restored to draft successfully."
+              : "Course unpublished successfully."
             : "Course published successfully."
       );
-      await onRefreshCourses?.();
     } catch (submissionError) {
-      if (submissionError.status === 404) {
+      const errorStatus =
+        submissionError.response?.status ?? submissionError.status;
+      const errorMessage =
+        submissionError.response?.data?.message || submissionError.message;
+
+      if (errorStatus === 404) {
         setCourseError("This course no longer exists.");
-      } else if (submissionError.status === 409) {
+      } else if (errorStatus === 409) {
         setCourseError("The course status cannot be changed.");
-      } else if (submissionError.status === 400) {
+      } else if (errorStatus === 400) {
         setCourseError("The requested course status is invalid.");
       } else {
         setCourseError(
-          submissionError.message || "Unable to change the course status."
+          errorMessage || "Unable to change the course status."
         );
       }
     } finally {
@@ -336,7 +374,7 @@ function Courses({
     </>
   );
 
-  if (loading) {
+  if (loading && courses.length === 0) {
     return <Loading message="Loading courses..." />;
   }
 
@@ -349,7 +387,12 @@ function Courses({
         </div>
 
         <div className="page-header-actions">
-          <Button onClick={onRefreshCourses}>Refresh Courses</Button>
+          <Button
+            onClick={() => onRefreshCourses()}
+            disabled={loading}
+          >
+            {loading ? "Refreshing..." : "Refresh Courses"}
+          </Button>
           {canManageCourses && (
             <Button variant="secondary" onClick={openCreateForm}>
               {showCreateForm ? "Close Create Form" : "Add Course"}
@@ -411,10 +454,12 @@ function Courses({
       )}
 
       {courses.length === 0 ? (
-        <div className="empty-state">
-          <h2>No courses yet</h2>
-          <p>There are currently no courses to display.</p>
-        </div>
+        !error && (
+          <div className="empty-state">
+            <h2>No courses yet</h2>
+            <p>There are currently no courses to display.</p>
+          </div>
+        )
       ) : (
         <>
           <div className="courses-toolbar">
@@ -459,109 +504,93 @@ function Courses({
           ) : (
             <div className="courses-content">
               <div className="courses-list">
-                {filteredCourses.map((course) => (
-                  <article className="course-card" key={course.id}>
-                    <div>
-                      <h2>{course.title}</h2>
-                      <p>{course.description}</p>
-                      <p>
-                        Category: {course.category} | Level: {course.level}
-                      </p>
-                      <span>{getCourseStatus(course)}</span>
-                    </div>
+                {filteredCourses.map((course) => {
+                  const status = getCourseStatus(course);
 
-                    <Button
-                      variant="secondary"
-                      onClick={() => openCourseDetails(course)}
-                    >
-                      View Details
-                    </Button>
-                    {canManageCourses && (
-                      <div className="course-card-actions">
-                        <Button
-                          variant="secondary"
-                          onClick={() => openEditForm(course)}
-                          disabled={courseLoading}
-                        >
-                          Edit
-                        </Button>
-                        {getCourseStatus(course) === "published" && (
-                          <Button
-                            variant="secondary"
-                            onClick={() => handleStatusChange(course, "draft")}
-                            disabled={courseLoading}
-                          >
-                            Unpublish
-                          </Button>
-                        )}
-                        {getCourseStatus(course) !== "archived" && (
-                          <Button
-                            variant="secondary"
-                            onClick={() => handleStatusChange(course, "archived")}
-                            disabled={courseLoading}
-                          >
-                            Archive
-                          </Button>
-                        )}
+                  return (
+                    <article className="course-card" key={course.id}>
+                      <div>
+                        <h2>{course.title}</h2>
+                        <p>{course.description}</p>
+                        <p>
+                          Category: {course.category} | Level: {course.level}
+                        </p>
+                        <span>{status}</span>
                       </div>
-                    )}
-                  </article>
-                ))}
+
+                      <Button
+                        variant="secondary"
+                        onClick={() => navigate(`/courses/${course.id}`)}
+                      >
+                        View Details
+                      </Button>
+                      {canManageCourses && (
+                        <div className="course-card-actions">
+                          {onOpenBuilder && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenBuilder(course.id || course._id)}
+                            >
+                              Build course
+                            </Button>
+                          )}
+                          {onOpenLearners && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenLearners(course.id || course._id)}
+                            >
+                              View learners
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            onClick={() => openEditForm(course)}
+                            disabled={courseLoading}
+                          >
+                            Edit
+                          </Button>
+                          {status === "draft" && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleStatusChange(course, "published")}
+                              disabled={courseLoading || loading}
+                            >
+                              Publish
+                            </Button>
+                          )}
+                          {status === "published" && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleStatusChange(course, "draft")}
+                              disabled={courseLoading || loading}
+                            >
+                              Unpublish
+                            </Button>
+                          )}
+                          {status === "archived" ? (
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleStatusChange(course, "draft")}
+                              disabled={courseLoading || loading}
+                            >
+                              Restore
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              onClick={() => handleStatusChange(course, "archived")}
+                              disabled={courseLoading || loading}
+                            >
+                              Archive
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
 
-              {selectedCourse && (
-                <aside className="course-details-panel" aria-live="polite">
-                  <div className="course-details-header">
-                    <h2>Course Details</h2>
-                    <Button
-                      variant="secondary"
-                      onClick={closeCourseDetails}
-                    >
-                      Close
-                    </Button>
-                  </div>
-
-                  <dl>
-                    <div>
-                      <dt>Title</dt>
-                      <dd>{selectedCourse.title}</dd>
-                    </div>
-                    <div>
-                      <dt>Description</dt>
-                      <dd>{selectedCourse.description}</dd>
-                    </div>
-                    <div>
-                      <dt>Objectives</dt>
-                      <dd>
-                        {Array.isArray(selectedCourse.objectives) &&
-                        selectedCourse.objectives.length > 0
-                          ? selectedCourse.objectives.join(", ")
-                          : "No objectives provided"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Category</dt>
-                      <dd>{selectedCourse.category}</dd>
-                    </div>
-                    <div>
-                      <dt>Level</dt>
-                      <dd>{selectedCourse.level}</dd>
-                    </div>
-                    <div>
-                      <dt>Duration</dt>
-                      <dd>
-                        {selectedCourse.estimatedDuration
-                          ? `${selectedCourse.estimatedDuration} minutes`
-                          : "Not provided"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Status</dt>
-                      <dd>{getCourseStatus(selectedCourse)}</dd>
-                    </div>
-                  </dl>
-                </aside>
-              )}
             </div>
           )}
         </>

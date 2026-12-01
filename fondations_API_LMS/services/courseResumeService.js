@@ -1,8 +1,7 @@
 
-const Module = require("../models/Module");
-const ModuleProgress = require("../models/ModuleProgress");
 const Enrollment = require("../models/Enrollment");
 const { calculateCourseProgress } = require("./courseProgressService");
+const { getCourseModuleProgression } = require("./courseModuleProgressionService");
 
 const getCourseResume = async (courseId, learnerId) => {
     // verifier l'inscription
@@ -18,26 +17,9 @@ const getCourseResume = async (courseId, learnerId) => {
         throw error;
     }
 
-    // recupérer les modules publiés dans l'ordre
-    const modules = await Module.find({
-        course: courseId,
-        status: "published"
-    }).sort({ order: 1 });
-
-    // recupérer les modules terminés
-    const completedProgress = await ModuleProgress.find({
-        learner: learnerId,
-        module: { $in: modules.map(module => module._id) },
-        status: "completed"
-    });
-
-    const completedModuleIds = new Set(
-        completedProgress.map(progress => progress.module.toString())
-    );
-
-    //trouver le premier module non terminé
-    const currentIndex = modules.findIndex(
-        module => !completedModuleIds.has(module._id.toString())
+    const { modules, currentIndex } = await getCourseModuleProgression(
+        courseId,
+        learnerId,
     );
 
     const currentModule =

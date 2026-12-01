@@ -248,18 +248,29 @@ const changeCourseStatus = async (req, res, next) => {
       });
     }
 
+    const updates = { status };
     if (status === "published") {
-      course.publishedAt = new Date();
+      updates.publishedAt = new Date();
     } else if (status === "draft") {
-      course.publishedAt = null;
+      updates.publishedAt = null;
     }
-    course.status = status;
-    await course.save();
+
+    const updatedCourse = await Course.findOneAndUpdate(
+      { _id: course._id, trainer: req.user.id },
+      { $set: updates },
+      { new: true, runValidators: true },
+    );
+
+    if (!updatedCourse) {
+      const error = new Error("Course not found");
+      error.statusCode = 404;
+      return next(error);
+    }
 
     res.status(200).json({
       status: 200,
       message: "Course status updated successfully",
-      data: course,
+      data: updatedCourse,
     });
   } catch (error) {
     next(error);

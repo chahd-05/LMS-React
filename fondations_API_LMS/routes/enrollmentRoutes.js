@@ -12,15 +12,15 @@ const {
 } = require("../controllers/courseProgressController");
 
 const authenticate = require("../middlewares/authenticate");
+const { authorize } = require("../middlewares/authorize");
+const { roles } = require("../consts/roles");
 
 /**
  * @swagger
  * /api/courses/{courseId}/enroll:
  *   post:
  *     summary: Enroll in a published course
- *     description: >-
- *       Any authenticated account can enroll; no learner role restriction is applied. No request body
- *       is required.
+ *     description: Authenticated learners may enroll; no request body is required.
  *     tags:
  *       - Enrollments
  *     security:
@@ -39,16 +39,19 @@ const authenticate = require("../middlewares/authenticate");
  *         description: Invalid course ID or course is not published.
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
+ *       '403':
+ *         description: The authenticated account is not a learner.
  *       '404':
  *         description: Course not found.
  *       '409':
- *         description: An active enrollment already exists, or the learner/course pair violates the unique index.
+ *         description: An enrollment already exists for the learner/course pair.
  *       '500':
  *         description: Internal server error.
  */
 router.post(
     "/courses/:courseId/enroll",
     authenticate,
+    authorize(roles.LEARNER),
     enrollInCourse
 );
 

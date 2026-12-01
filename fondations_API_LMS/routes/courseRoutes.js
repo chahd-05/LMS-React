@@ -108,7 +108,7 @@ router.get(
 
 /**
  * @swagger
- * /api/courses/{id}/modules:
+ * /api/courses/{courseId}/modules:
  *   get:
  *     security:
  *       - bearerAuth: []
@@ -118,7 +118,7 @@ router.get(
  *       - Modules
  *     parameters:
  *       - in: path
- *         name: id
+ *         name: courseId
  *         required: true
  *         schema:
  *           type: string
@@ -142,19 +142,18 @@ router.get("/:id/modules", authenticate, checkEnrollment, getModulesByCourse);
 
 /**
  * @swagger
- * /api/courses/{id}/modules:
+ * /api/courses/{courseId}/modules:
  *   post:
  *     summary: Create a module
  *     description: >-
- *       Trainer role required. Checks duplicate title and order within the course. Currently does not
- *       check course existence or ownership.
+ *       Requires the trainer who owns an existing course. Checks duplicate title and order within the course.
  *     tags:
  *       - Modules
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: path
- *         name: id
+ *         name: courseId
  *         required: true
  *         schema:
  *           type: string
@@ -167,7 +166,9 @@ router.get("/:id/modules", authenticate, checkEnrollment, getModulesByCourse);
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
+ *       '404':
+ *         description: Course not found.
  *       '409':
  *         description: Title or order already exists.
  *       '500':
@@ -222,7 +223,7 @@ router.post(
  * /api/courses/modules/{moduleId}:
  *   put:
  *     summary: Update a module
- *     description: Trainer role required; course ownership is not checked. Supply all required module fields.
+ *     description: Requires the trainer who owns the module's course. Supply all required module fields.
  *     tags:
  *       - Modules
  *     security:
@@ -242,9 +243,9 @@ router.post(
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       '404':
- *         description: Module not found.
+ *         description: Module or associated course not found.
  *       '500':
  *         description: Internal server error.
  *     requestBody:
@@ -298,7 +299,7 @@ router.put(
  *   delete:
  *     summary: Delete a module
  *     description: >-
- *       Trainer role required; course ownership is not checked. Deletes only the module document,
+ *       Requires the trainer who owns the module's course. Deletes only the module document,
  *       without checking or removing related resources or progress.
  *     tags:
  *       - Modules
@@ -319,9 +320,9 @@ router.put(
  *       '401':
  *         description: Missing, invalid, or expired Bearer token.
  *       '403':
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       '404':
- *         description: Module not found.
+ *         description: Module or associated course not found.
  *       '500':
  *         description: Internal server error.
  */
@@ -732,9 +733,9 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  * @swagger
  * /api/courses/{id}/{status}:
  *   patch:
- *     summary: Publish a course or return it to draft
+ *     summary: Change a course's publication status
  *     operationId: changeCourseStatus
- *     description: Only the trainer who owns the course can change its status. Publishing sets publishedAt. Returning to draft clears the date. If the course already has the requested status, returns 200 with an already-published or already-draft message and the unchanged course without saving. No request body is required.
+ *     description: Only the trainer who owns the course can change its status to published, draft, or archived. Publishing sets publishedAt; returning to draft clears it. No request body is required.
  *     tags: [Courses]
  *     security:
  *       - bearerAuth: []
@@ -749,10 +750,10 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  *       - in: path
  *         name: status
  *         required: true
- *         description: Use published to publish the course or draft to unpublish it.
+ *         description: Set the course to published, draft, or archived.
  *         schema:
  *           type: string
- *           enum: [published, draft]
+ *           enum: [published, draft, archived]
  *         example: published
  *     responses:
  *       200:
@@ -775,7 +776,7 @@ router.delete("/:id", authenticate, authorize(roles.TRAINER), deleteCourse);
  *                       type: string
  *                     status:
  *                       type: string
- *                       enum: [published, draft]
+ *                       enum: [published, draft, archived]
  *                     publishedAt:
  *                       type: string
  *                       format: date-time

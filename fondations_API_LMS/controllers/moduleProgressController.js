@@ -1,10 +1,12 @@
 const Module = require("../models/Module");
-const Enrollment = require("../models/Enrollment");
 const ModuleProgress = require("../models/ModuleProgress");
 const Resource = require("../models/Resource");
 const ResourceProgress = require("../models/ResourceProgress");
 const Quiz = require("../models/Quiz")
 const QuizAttempt = require("../models/QuizAttempt")
+const {
+    assertLearnerModuleAccessible,
+} = require("../services/courseModuleProgressionService");
 
 const completeModule = async (req, res, next) => {
     try {
@@ -19,41 +21,7 @@ const completeModule = async (req, res, next) => {
             });
         }
 
-        const enrollment = await Enrollment.findOne({
-            learner: req.user.id,
-            course: module.course,
-            status: "active"
-        });
-
-        if (!enrollment) {
-            return res.status(403).json({
-                status: 403,
-                message: "Vous n'êtes pas inscrit à ce cours"
-            });
-        }
-
-        const previousModule = await Module.findOne({
-            course: module.course,
-            order: module.order - 1,
-            status: "published"
-        });
-
-        if (previousModule) {
-            const previousProgress = await ModuleProgress.findOne({
-                learner: req.user.id,
-                module: previousModule._id,
-                status: "completed"
-            });
-
-            if (!previousProgress) {
-                return res.status(403).json({
-                    status: 403,
-                    message: "Vous devez terminer le module précédent"
-                });
-            }
-
-
-        }
+        await assertLearnerModuleAccessible(module, req.user.id);
 
 
         const resources = await Resource.find({
