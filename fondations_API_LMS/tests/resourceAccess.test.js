@@ -1,10 +1,11 @@
 const { randomUUID } = require("crypto");
-const { mkdir, unlink } = require("fs/promises");
+const { mkdir, stat, unlink } = require("fs/promises");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const request = require("supertest");
 const app = require("../app");
 const Enrollment = require("../models/Enrollment");
+const Module = require("../models/Module");
 const Resource = require("../models/Resource");
 const ResourceProgress = require("../models/ResourceProgress");
 const User = require("../models/User");
@@ -47,9 +48,9 @@ describe("Learner module resource access", () => {
       expiresIn: "5m",
     });
 
-  const trainerToken = () =>
+  const trainerToken = (trainerId = fixture.course.trainer) =>
     jwt.sign({ role: "trainer" }, process.env.JWT_SECRET, {
-      subject: fixture.course.trainer.toString(),
+      subject: trainerId.toString(),
       expiresIn: "5m",
     });
 
@@ -62,6 +63,197 @@ describe("Learner module resource access", () => {
     });
     return { learner, token: learnerToken(learner._id) };
   };
+
+  const createAdditionalTrainer = async () => {
+    const trainer = await User.create({
+      name: "Other Test Trainer",
+      email: `other-trainer-${randomUUID()}@${domain}`,
+      password: await bcrypt.hash("Password123", 10),
+      role: "trainer",
+    });
+    return { trainer, token: trainerToken(trainer._id) };
+  };
+
+  test("lists every module in order only for the course owner", async () => {
+    await Module.create({
+      course: fixture.course._id,
+      title: "Draft module",
+      description: "Not available to learners yet",
+      order: 3,
+      estimatedDuration: 15,
+      status: "draft",
+    });
+    const other = await createAdditionalTrainer();
+
+    const ownerResponse = await request(app)
+      .get(`/api/trainer/courses/${fixture.course.id}/modules`)
+      .set("Authorization", `Bearer ${trainerToken()}`);
+    const otherResponse = await request(app)
+      .get(`/api/trainer/courses/${fixture.course.id}/modules`)
+      .set("Authorization", `Bearer ${other.token}`);
+
+    expect(ownerResponse.statusCode).toBe(200);
+    expect(ownerResponse.body.count).toBe(3);
+    expect(ownerResponse.body.data.map((module) => module.order)).toEqual([
+      1, 2, 3,
+    ]);
+    expect(ownerResponse.body.data[2].status).toBe("draft");
+    expect(otherResponse.statusCode).toBe(403);
+  });
+
+  test("prevents another trainer from creating or changing modules and resources", async () => {
+    const other = await createAdditionalTrainer();
+    const moduleId = fixture.modules[0].id;
+    const resourceId = fixture.resource.id;
+    const moduleCountBefore = await Module.countDocuments({
+      course: fixture.course._id,
+    });
+    const resourceCountBefore = await Resource.countDocuments({
+      module: moduleId,
+    });
+    const modulePayload = {
+      title: "Unauthorized module",
+      description: "Should not be saved",
+      order: 3,
+      estimatedDuration: 15,
+      status: "draft",
+    };
+    const resourcePayload = {
+      type: "link",
+      url: "https://example.test/unauthorized",
+      order: 2,
+    };
+
+    const createModule = await request(app)
+      .post(`/api/courses/${fixture.course.id}/modules`)
+      .set("Authorization", `Bearer ${other.token}`)
+      .send(modulePayload);
+    const updateModule = await request(app)
+      .put(`/api/courses/modules/${moduleId}`)
+      .set("Authorization", `Bearer ${other.token}`)
+      .send({ ...modulePayload, title: "Changed module", order: 1 });
+    const deleteModule = await request(app)
+      .delete(`/api/courses/modules/${moduleId}`)
+      .set("Authorization", `Bearer ${other.token}`);
+    const createResource = await request(app)
+      .post(`/api/modules/${moduleId}/resources`)
+      .set("Authorization", `Bearer ${other.token}`)
+      .send(resourcePayload);
+    const updateResource = await request(app)
+      .put(`/api/modules/${moduleId}/resources/${resourceId}`)
+      .set("Authorization", `Bearer ${other.token}`)
+      .send({ ...resourcePayload, order: 1 });
+    const deleteResource = await request(app)
+      .delete(`/api/modules/${moduleId}/resources/${resourceId}`)
+      .set("Authorization", `Bearer ${other.token}`);
+
+    for (const response of [
+      createModule,
+      updateModule,
+      deleteModule,
+      createResource,
+      updateResource,
+      deleteResource,
+    ]) {
+      expect(response.statusCode).toBe(403);
+    }
+
+    expect(await Module.countDocuments({ course: fixture.course._id })).toBe(
+      moduleCountBefore,
+    );
+    expect(await Resource.countDocuments({ module: moduleId })).toBe(
+      resourceCountBefore,
+    );
+    expect((await Module.findById(moduleId)).title).toBe("Module 1");
+    expect((await Resource.findById(resourceId)).url).toBe(
+      "https://example.test/lesson",
+    );
+  });
+
+  test("allows the owner to create and edit ordered modules and URL resources", async () => {
+    const createModule = await request(app)
+      .post(`/api/courses/${fixture.course.id}/modules`)
+      .set("Authorization", `Bearer ${trainerToken()}`)
+      .send({
+        title: "Builder module",
+        description: "Created through the trainer builder",
+        order: 3,
+        estimatedDuration: 20,
+        status: "published",
+      });
+
+    expect(createModule.statusCode).toBe(201);
+    const createdModule = createModule.body.data;
+    expect(createdModule.course).toBe(fixture.course.id);
+
+    const updateModule = await request(app)
+      .put(`/api/courses/modules/${createdModule._id}`)
+      .set("Authorization", `Bearer ${trainerToken()}`)
+      .send({
+        title: "Edited builder module",
+        description: "Updated through the trainer builder",
+        order: 4,
+        estimatedDuration: 25,
+        status: "published",
+      });
+    expect(updateModule.statusCode).toBe(200);
+    expect(updateModule.body.data.order).toBe(4);
+
+    const refreshedModules = await request(app)
+      .get(`/api/trainer/courses/${fixture.course.id}/modules`)
+      .set("Authorization", `Bearer ${trainerToken()}`);
+    expect(refreshedModules.body.data.map((module) => module.order)).toEqual([
+      1, 2, 4,
+    ]);
+
+    const createResource = await request(app)
+      .post(`/api/modules/${createdModule._id}/resources`)
+      .set("Authorization", `Bearer ${trainerToken()}`)
+      .send({
+        type: "video",
+        url: "https://example.test/lesson.mp4",
+        order: 1,
+      });
+    expect(createResource.statusCode).toBe(201);
+    expect(createResource.body.data.module).toBe(createdModule._id);
+
+    const updateResource = await request(app)
+      .put(
+        `/api/modules/${createdModule._id}/resources/${createResource.body.data._id}`,
+      )
+      .set("Authorization", `Bearer ${trainerToken()}`)
+      .send({
+        type: "link",
+        url: "https://example.test/lesson-notes",
+        order: 2,
+      });
+    expect(updateResource.statusCode).toBe(200);
+    expect(updateResource.body.data).toMatchObject({
+      module: createdModule._id,
+      type: "link",
+      url: "https://example.test/lesson-notes",
+      order: 2,
+    });
+
+    const refreshedResources = await request(app)
+      .get(`/api/modules/${createdModule._id}/resources`)
+      .set("Authorization", `Bearer ${trainerToken()}`);
+    expect(refreshedResources.body.data).toMatchObject([
+      {
+        _id: createResource.body.data._id,
+        module: createdModule._id,
+        type: "link",
+        order: 2,
+      },
+    ]);
+
+    const deleteResource = await request(app)
+      .delete(
+        `/api/modules/${createdModule._id}/resources/${createResource.body.data._id}`,
+      )
+      .set("Authorization", `Bearer ${trainerToken()}`);
+    expect(deleteResource.statusCode).toBe(200);
+  });
 
   test("returns only the authenticated learner's progress for accessible module resources", async () => {
     const other = await createAdditionalLearner();
@@ -230,6 +422,17 @@ describe("Learner module resource access", () => {
       `/uploads/${encodeURIComponent(storedResource.url.split(/[\\/]/).pop())}`,
     );
     expect(publicFileResponse.statusCode).toBe(404);
+
+    const deleteResponse = await request(app)
+      .delete(
+        `/api/modules/${fixture.modules[0].id}/resources/${uploadedResourceId}`,
+      )
+      .set("Authorization", `Bearer ${trainerToken()}`);
+    expect(deleteResponse.statusCode).toBe(200);
+    expect(await Resource.findById(uploadedResourceId)).toBeNull();
+    await expect(stat(uploadedFilePath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   test("rejects resources whose file reference escapes the upload directory", async () => {
