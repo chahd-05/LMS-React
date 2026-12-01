@@ -1,12 +1,12 @@
 import client from "../api";
 
-export const getCoursesApi = (role) => {
+export const getCoursesApi = (role, { signal } = {}) => {
   if (role === "admin") {
-    return client.get("/courses/catalog");
+    return client.get("/courses/catalog", { signal });
   }
 
   if (role === "trainer") {
-    return client.get("/trainer/courses");
+    return client.get("/trainer/courses", { signal });
   }
 
   throw new Error(`Unsupported course role: ${String(role)}`);
