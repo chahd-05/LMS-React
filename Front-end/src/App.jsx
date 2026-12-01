@@ -19,6 +19,7 @@ import Users from "./pages/admin/Users";
 import LearnerHome from "./pages/learner/LearnerHome";
 import LearningPlayer from "./pages/learner/LearningPlayer";
 import TrainerCourseBuilder from "./pages/trainer/TrainerCourseBuilder";
+import TrainerCourseLearners from "./pages/trainer/TrainerCourseLearners";
 import Login from "./pages/Login";
 import Forbidden from "./pages/Forbidden";
 import NotFound from "./pages/NotFound";
@@ -546,6 +547,9 @@ function App() {
                   onOpenBuilder={(courseId) =>
                     navigate(`/trainer/courses/${courseId}/builder`)
                   }
+                  onOpenLearners={(courseId) =>
+                    navigate(`/trainer/courses/${courseId}/learners`)
+                  }
                 />
               </>
             }
@@ -555,6 +559,13 @@ function App() {
             path="courses/:courseId/builder"
             element={
               <TrainerCourseBuilder onUnauthorized={handleLogout} />
+            }
+          />
+
+          <Route
+            path="courses/:courseId/learners"
+            element={
+              <TrainerCourseLearners onUnauthorized={handleLogout} />
             }
           />
         </Route>
