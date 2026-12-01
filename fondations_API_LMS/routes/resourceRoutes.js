@@ -242,7 +242,7 @@ router.get(
  * /api/modules/{id}/resources:
  *   post:
  *     summary: Create a resource linked to a module
- *     description: Creates a resource using an existing HTTP or HTTPS URL. The module must exist and its ID comes from the path. Extra body fields are rejected. Requires a trainer token; course ownership is not checked. Body validation runs before authentication.
+ *     description: Creates a resource using an existing HTTP or HTTPS URL. The authenticated trainer must own the course containing the module. Extra body fields are rejected. Body validation runs before authentication.
  *     tags: [Resources]
  *     security:
  *       - bearerAuth: []
@@ -335,7 +335,7 @@ router.get(
  *       401:
  *         description: Missing, invalid, or expired Bearer token.
  *       403:
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       404:
  *         description: Module does not exist.
  *         content:
@@ -358,7 +358,7 @@ router.post(
  * /api/modules/{id}/resources/{resourceId}:
  *   put:
  *     summary: Update a resource in a module
- *     description: Updates type, URL, and order. All three fields are required. The resource must belong to the module in the path; its module cannot be changed. No file upload. Requires a trainer token; course ownership is not checked. Body validation runs before authentication.
+ *     description: Updates type, URL, and order. All three fields are required. The resource must belong to the module in the path; its module cannot be changed. No file upload. The authenticated trainer must own the course containing the module. Body validation runs before authentication.
  *     tags: [Resources]
  *     security:
  *       - bearerAuth: []
@@ -430,7 +430,7 @@ router.post(
  *       401:
  *         description: Missing, invalid, or expired Bearer token.
  *       403:
- *         description: Trainer role required.
+ *         description: Trainer role and course ownership required.
  *       404:
  *         description: Resource does not exist or belongs to another module.
  *         content:
@@ -454,7 +454,7 @@ router.put(
  * /api/modules/{id}/resources/{resourceId}:
  *   delete:
  *     summary: Delete a resource without learner progress
- *     description: Only authenticated trainers can delete a resource. The resource must belong to the specified module and have no associated learner progress. No request body is required. This endpoint checks the trainer role but does not check course ownership.
+ *     description: The authenticated trainer must own the course containing the specified module. The resource must belong to that module and have no associated learner progress. No request body is required.
  *     tags: [Resources]
  *     security:
  *       - bearerAuth: []
@@ -484,7 +484,7 @@ router.put(
  *       401:
  *         description: Missing, invalid, or expired Bearer token. Returns JSON with status and message.
  *       403:
- *         description: Authenticated user is not a trainer. Returns JSON with status 403 and message Forbidden.
+ *         description: Trainer role or ownership of the module's course is required. Returns JSON with status 403 and message Forbidden.
  *       404:
  *         description: Resource does not exist or belongs to another module.
  *         content:
