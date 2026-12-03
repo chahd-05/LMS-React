@@ -18,6 +18,14 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
+client.interceptors.response.use((response) => {
+  return response;
+},
+(error) => {
+  return Promise.reject(error)
+}
+);
+
 export const getCoursesApi = ({ signal } = {}) => {
   return client.get("/courses", { signal });
 };
