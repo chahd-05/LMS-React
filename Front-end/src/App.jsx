@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 import {
@@ -28,8 +28,19 @@ import PublicCourse from "./pages/PublicCourse";
 
 import ProtectedView from "./components/layouts/ProtectedView";
 import Loading from "./components/common/Loading";
-import { useAuth } from "./contexts/useAuth";
+import { useDispatch, useSelector } from "react-redux";
 
+import {
+  clearCredentials,
+  selectAuth,
+  selectUser,
+  selectIsAuthenticated,
+} from "./features/auth/authSlice";
+
+import {
+  login as loginThunk,
+  restoreSession,
+} from "./features/auth/authThunks";
 // Courses services
 import {
   getCoursesApi,
@@ -51,15 +62,25 @@ import { getMyEnrollmentsApi } from "./services/enrollments/api";
 
 function App() {
   const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const restoreStarted = useRef(false);
+  
+  useEffect(() => {
+    if (restoreStarted.current) return;
+
+    restoreStarted.current = true;
+    dispatch(restoreSession());
+  }, [dispatch]);
+
+  
+
+  const currentUser = useSelector(selectUser);
+  const isAuthenticated = useSelector(selectIsAuthenticated);
+
   const {
-    user: currentUser,
-    isAuthenticated,
     loading: authLoading,
     error: authError,
-    login,
-    logout,
-    retryRestore,
-  } = useAuth();
+  } = useSelector(selectAuth);
 
   const [accessError, setAccessError] = useState("");
 
@@ -71,8 +92,7 @@ function App() {
   const [learnerLoading, setLearnerLoading] = useState(false);
   const [learnerError, setLearnerError] = useState("");
   const [learnerWarning, setLearnerWarning] = useState("");
-  const [learnerEnrollmentsLoaded, setLearnerEnrollmentsLoaded] =
-    useState(false);
+  const [learnerEnrollmentsLoaded, setLearnerEnrollmentsLoaded] = useState(false);
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState("");
@@ -91,7 +111,9 @@ function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
-    logout();
+    localStorage.removeItem("token");
+    dispatch(clearCredentials());
+
     setAccessError("");
     setCourses([]);
     setCoursesLoading(false);
@@ -104,7 +126,7 @@ function App() {
     setUsers([]);
     setUsersLoading(false);
     setUsersError("");
-  }, [logout]);
+  }, [dispatch]);
 
   const handleApiError = useCallback((error) => {
     const status = error.response?.status;
@@ -215,7 +237,7 @@ function App() {
 
       setLearnerError(
         error.response?.data?.message ||
-          "Unable to load your enrolled courses."
+        "Unable to load your enrolled courses."
       );
     } finally {
       if (!signal?.aborted) {
@@ -288,7 +310,9 @@ function App() {
     setUsersError("");
 
     try {
-      const user = await login({ email, password });
+      const user = await dispatch(
+        loginThunk({ email, password })
+      ).unwrap();
       setAccessError("");
 
       if (user.role === "learner") {
@@ -458,9 +482,14 @@ function App() {
                   <p className="error-message" role="alert">
                     {authError}
                   </p>
-                  <button type="button" onClick={retryRestore}>
+
+                  <button
+                    type="button"
+                    onClick={() => dispatch(restoreSession())}
+                  >
                     Retry session verification
                   </button>
+
                 </div>
               )}
               <Login onLogin={handleLogin} />

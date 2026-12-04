@@ -3,8 +3,11 @@ import { Link, useParams } from "react-router";
 import Button from "../components/common/Button";
 import ErrorMessage from "../components/common/ErrorMessage";
 import Loading from "../components/common/Loading";
-import { useAuth } from "../contexts/useAuth";
-import { getCourseByIdApi } from "../services/courses/api";
+import { useSelector } from "react-redux";
+import {
+  selectUser,
+  selectIsAuthenticated,
+} from "../features/auth/authSlice";import { getCourseByIdApi } from "../services/courses/api";
 import { enrollInCourseApi } from "../services/enrollments/api";
 
 const isCourseId = (courseId) => /^[a-f\d]{24}$/i.test(courseId || "");
@@ -19,8 +22,8 @@ function CourseDetails({
   onUnauthorized,
 }) {
   const { courseId } = useParams();
-  const { user, isAuthenticated } = useAuth();
-  const [retryCount, setRetryCount] = useState(0);
+  const user = useSelector(selectUser);
+  const isAuthenticated = useSelector(selectIsAuthenticated);  const [retryCount, setRetryCount] = useState(0);
   const [enrollmentAction, setEnrollmentAction] = useState({
     courseId: null,
     status: "idle",

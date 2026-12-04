@@ -1,8 +1,9 @@
 import { Outlet } from "react-router";
-import { useAuth } from "../../contexts/useAuth";
+import { useSelector } from "react-redux";
+import { selectUser } from "../../features/auth/authSlice";
 
 function LearnerLayout({ onLogout }) {
-  const { user } = useAuth();
+  const user = useSelector(selectUser);
 
   return (
     <div className="app-layout">
@@ -12,7 +13,11 @@ function LearnerLayout({ onLogout }) {
           {user?.name && <p>{user.name}</p>}
         </div>
 
-        <button type="button" onClick={onLogout} aria-label="Se déconnecter">
+        <button
+          type="button"
+          onClick={onLogout}
+          aria-label="Se déconnecter"
+        >
           Déconnexion
         </button>
       </header>
