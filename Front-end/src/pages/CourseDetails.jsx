@@ -1,140 +1,65 @@
-import { useEffect, useRef, useState } from "react";
+
+import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSelector } from "react-redux";
+
 import Button from "../components/common/Button";
 import ErrorMessage from "../components/common/ErrorMessage";
 import Loading from "../components/common/Loading";
-import { useSelector } from "react-redux";
-import {
-  selectUser,
-  selectIsAuthenticated,
-} from "../features/auth/authSlice";import { getCourseByIdApi } from "../services/courses/api";
+import { selectUser, selectIsAuthenticated } from "../features/auth/authSlice";
+import { useLearnerEnrollments } from "../features/learner/useLearnerEnrollments";
+import { getCourseByIdApi } from "../services/courses/api";
 import { enrollInCourseApi } from "../services/enrollments/api";
+import { queryKeys } from "../lib/queryKeys";
 
 const isCourseId = (courseId) => /^[a-f\d]{24}$/i.test(courseId || "");
 
-function CourseDetails({
-  backPath = "/courses",
-  enrollments = [],
-  enrollmentsLoaded = false,
-  enrollmentError = "",
-  onEnrollmentSuccess,
-  onRefreshEnrollments,
-  onUnauthorized,
-}) {
+function CourseDetails({ backPath = "/courses", onUnauthorized }) {
   const { courseId } = useParams();
   const user = useSelector(selectUser);
-  const isAuthenticated = useSelector(selectIsAuthenticated);  const [retryCount, setRetryCount] = useState(0);
-  const [enrollmentAction, setEnrollmentAction] = useState({
-    courseId: null,
-    status: "idle",
-    error: "",
-  });
-  const pendingEnrollments = useRef(new Set());
-  const [detailState, setDetailState] = useState({
-    requestKey: "",
-    course: null,
-    notFound: false,
-    error: "",
-  });
-  const requestKey = `${courseId}:${retryCount}`;
+  const isAuthenticated = useSelector(selectIsAuthenticated);
+  const queryClient = useQueryClient();
+  const [enrollmentStatus, setEnrollmentStatus] = useState("idle");
+  const [enrollmentError, setEnrollmentError] = useState("");
+
   const validCourseId = isCourseId(courseId);
-
-  useEffect(() => {
-    if (!validCourseId) return undefined;
-
-    const controller = new AbortController();
-    let active = true;
-
-    const loadCourse = async () => {
-      try {
-        const response = await getCourseByIdApi(courseId, {
-          signal: controller.signal,
-        });
-        const responseCourse = response.data?.data;
-        const responseCourseId = responseCourse?.id || responseCourse?._id;
-
-        if (
-          !responseCourse ||
-          typeof responseCourse !== "object" ||
-          String(responseCourseId).toLowerCase() !== courseId.toLowerCase()
-        ) {
-          throw new Error("Unexpected course details response.");
-        }
-
-        if (active) {
-          setDetailState({
-            requestKey,
-            course: { ...responseCourse, id: responseCourseId },
-            notFound: false,
-            error: "",
-          });
-        }
-      } catch (requestError) {
-        if (
-          !active ||
-          controller.signal.aborted ||
-          requestError.code === "ERR_CANCELED"
-        ) {
-          return;
-        }
-
-        const status = requestError.response?.status;
-        const notFound = status === 400 || status === 404;
-
-        setDetailState({
-          requestKey,
-          course: null,
-          notFound,
-          error: notFound
-            ? "Course not found."
-            : requestError.response?.data?.message ||
-              "Unable to load course details. Please try again.",
-        });
-      }
-    };
-
-    void loadCourse();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [courseId, requestKey, validCourseId]);
-
-  const currentDetailState =
-    detailState.requestKey === requestKey ? detailState : null;
   const isLearner = isAuthenticated && user?.role === "learner";
-  const currentEnrollmentAction =
-    enrollmentAction.courseId === courseId
-      ? enrollmentAction
-      : { status: "idle", error: "" };
+
+  const courseQuery = useQuery({
+    queryKey: queryKeys.courses.detail(courseId),
+    queryFn: async ({ signal }) => {
+      const response = await getCourseByIdApi(courseId, { signal });
+      const course = response.data?.data;
+      const responseCourseId = course?.id || course?._id;
+
+      if (
+        !course ||
+        typeof course !== "object" ||
+        String(responseCourseId).toLowerCase() !== courseId.toLowerCase()
+      ) {
+        throw new Error("Unexpected course details response.");
+      }
+
+      return { ...course, id: responseCourseId };
+    },
+    enabled: validCourseId,
+  });
+
+  const enrollmentQuery = useLearnerEnrollments(user);
+
   const existingEnrollment = isLearner
-    ? enrollments.find(
-        (item) => String(item.id || item._id) === String(courseId)
+    ? enrollmentQuery.enrolledCourses.find(
+        (item) => String(item.id) === String(courseId)
       )
     : null;
+
   const hasEnrollment =
     Boolean(existingEnrollment) ||
-    ["enrolled", "already-enrolled"].includes(currentEnrollmentAction.status);
+    ["enrolled", "already-enrolled"].includes(enrollmentStatus);
 
-  const handleEnroll = async () => {
-    const course = currentDetailState?.course;
-
-    if (
-      !isLearner ||
-      !course ||
-      course.status !== "published" ||
-      currentEnrollmentAction.status === "loading" ||
-      pendingEnrollments.current.has(courseId) ||
-      hasEnrollment
-    ) {
-      return;
-    }
-
-    pendingEnrollments.current.add(courseId);
-    setEnrollmentAction({ courseId, status: "loading", error: "" });
-
-    try {
+  const enrollmentMutation = useMutation({
+    mutationFn: async () => {
       const response = await enrollInCourseApi(courseId);
       const enrollment = response?.enrollment;
       const enrolledCourseId =
@@ -151,18 +76,26 @@ function CourseDetails({
         throw new Error("Unexpected enrollment response.");
       }
 
-      setEnrollmentAction({ courseId, status: "enrolled", error: "" });
-      onEnrollmentSuccess?.(course, enrollment);
-    } catch (requestError) {
-      const status = requestError.response?.status;
+      return enrollment;
+    },
+    onSuccess: async () => {
+      setEnrollmentStatus("enrolled");
+      setEnrollmentError("");
+
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.enrollments.byLearner(user?.id || user?._id || "current"),
+      });
+    },
+    onError: async (error) => {
+      const status = error.response?.status;
 
       if (status === 409) {
-        setEnrollmentAction({
-          courseId,
-          status: "already-enrolled",
-          error: "",
+        setEnrollmentStatus("already-enrolled");
+        setEnrollmentError("");
+
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.enrollments.byLearner(user?.id || user?._id || "current"),
         });
-        void onRefreshEnrollments?.();
         return;
       }
 
@@ -171,23 +104,19 @@ function CourseDetails({
         return;
       }
 
-      const unavailable = status === 400 || status === 404;
-      setEnrollmentAction({
-        courseId,
-        status: unavailable ? "unavailable" : "error",
-        error: unavailable
-          ? requestError.response?.data?.message ||
-            "This course is no longer available for enrollment."
-          : requestError.response?.data?.message ||
-            requestError.message ||
-            "Unable to enroll in this course. Please try again.",
-      });
-    } finally {
-      pendingEnrollments.current.delete(courseId);
-    }
-  };
+      setEnrollmentStatus(
+        status === 400 || status === 404 ? "unavailable" : "error"
+      );
+      setEnrollmentError(
+        error.response?.data?.message ||
+          error.message ||
+          "Unable to enroll in this course. Please try again."
+      );
+    },
+  });
 
-  if (!validCourseId || currentDetailState?.notFound) {
+  if (!validCourseId || courseQuery.error?.response?.status === 400 ||
+      courseQuery.error?.response?.status === 404) {
     return (
       <main className="page">
         <h1>Course Not Found</h1>
@@ -199,22 +128,22 @@ function CourseDetails({
     );
   }
 
-  if (!currentDetailState) {
+  if (courseQuery.isPending) {
     return <Loading message="Loading course details..." />;
   }
 
-  if (currentDetailState.error) {
+  if (courseQuery.isError) {
     return (
       <main className="page">
         <h1>Unable to Load Course</h1>
         <p className="error-message" role="alert">
-          {currentDetailState.error}
+          {courseQuery.error?.message || "Unable to load course details. Please try again."}
         </p>
         <div className="page-header-actions">
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setRetryCount((count) => count + 1)}
+            onClick={() => courseQuery.refetch()}
           >
             Retry
           </button>
@@ -224,7 +153,7 @@ function CourseDetails({
     );
   }
 
-  const course = currentDetailState.course;
+  const course = courseQuery.data;
 
   return (
     <main className="page">
@@ -240,9 +169,7 @@ function CourseDetails({
         )}
         {course.status && <p>Publication status: {course.status}</p>}
         {course.publishedAt && (
-          <p>
-            Published: {new Date(course.publishedAt).toLocaleDateString()}
-          </p>
+          <p>Published: {new Date(course.publishedAt).toLocaleDateString()}</p>
         )}
       </section>
 
@@ -265,31 +192,28 @@ function CourseDetails({
                 You are already enrolled
                 {existingEnrollment?.enrollmentStatus
                   ? ` (${existingEnrollment.enrollmentStatus})`
-                  : ""}
-                .
+                  : ""}.
               </p>
               <Link to="/learner">Go to Learner Dashboard</Link>
             </>
-          ) : !enrollmentsLoaded ? (
-            enrollmentError ? (
-              <>
-                <ErrorMessage message={enrollmentError} />
-                <Button onClick={onRefreshEnrollments}>Retry enrollment check</Button>
-              </>
-            ) : (
-              <p role="status">Checking your enrollment...</p>
-            )
+          ) : enrollmentQuery.isPending ? (
+            <p role="status">Checking your enrollment...</p>
+          ) : enrollmentQuery.isError ? (
+            <>
+              <ErrorMessage message={enrollmentQuery.error?.message || "Unable to check your enrollment."} />
+              <Button onClick={() => enrollmentQuery.refetch()}>
+                Retry enrollment check
+              </Button>
+            </>
           ) : (
             <>
-              <ErrorMessage message={currentEnrollmentAction.error} />
-              {currentEnrollmentAction.status !== "unavailable" && (
+              <ErrorMessage message={enrollmentError} />
+              {enrollmentStatus !== "unavailable" && (
                 <Button
-                  onClick={handleEnroll}
-                  disabled={currentEnrollmentAction.status === "loading"}
+                  onClick={() => enrollmentMutation.mutate()}
+                  disabled={enrollmentMutation.isPending}
                 >
-                  {currentEnrollmentAction.status === "loading"
-                    ? "Enrolling..."
-                    : "Enroll in Course"}
+                  {enrollmentMutation.isPending ? "Enrolling..." : "Enroll in Course"}
                 </Button>
               )}
             </>

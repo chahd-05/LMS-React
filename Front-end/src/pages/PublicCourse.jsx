@@ -1,87 +1,58 @@
-import { useEffect, useMemo, useState } from "react";
+
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import Loading from "../components/common/Loading";
 import { getCoursesApi } from "../services/api";
+import { queryKeys } from "../lib/queryKeys";
 
 function PublicCourse() {
-  const [courses, setCourses] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [level, setLevel] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
-  const [loadAttempt, setLoadAttempt] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
+  const {
+    data: courses = [],
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeys.courses.publicCatalog(),
+    queryFn: async ({ signal }) => {
+      const response = await getCoursesApi({ signal });
+      const coursesList = response.data?.data;
 
-    const fetchCourses = async () => {
-      setLoading(true);
-      setError("");
-
-      try {
-        const response = await getCoursesApi({
-          signal: controller.signal,
-        });
-        const coursesList = response.data?.data;
-
-        if (
-          !Array.isArray(coursesList) ||
-          !coursesList.every(
-            (course) =>
-              course &&
-              typeof course === "object" &&
-              typeof (course.id || course._id) === "string"
-          )
-        ) {
-          throw new Error("Unexpected course catalog response.");
-        }
-
-        if (active) {
-          setCourses(coursesList);
-        }
-      } catch (requestError) {
-        if (
-          !active ||
-          controller.signal.aborted ||
-          requestError.code === "ERR_CANCELED"
-        ) {
-          return;
-        }
-
-        setError(
-          requestError.response?.data?.message ||
-            "Unable to load courses. Please try again."
-        );
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
+      if (
+        !Array.isArray(coursesList) ||
+        !coursesList.every(
+          (course) =>
+            course &&
+            typeof course === "object" &&
+            typeof (course.id || course._id) === "string"
+        )
+      ) {
+        throw new Error("Unexpected course catalog response.");
       }
-    };
 
-    void fetchCourses();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [loadAttempt]);
+      return coursesList;
+    },
+  });
 
   const categories = useMemo(
     () =>
       [...new Set(courses.map((course) => course.category).filter(Boolean))]
         .filter((value) => typeof value === "string")
-        .sort((first, second) => first.localeCompare(second)),
+        .sort((a, b) => a.localeCompare(b)),
     [courses]
   );
+
   const levels = useMemo(
     () =>
       [...new Set(courses.map((course) => course.level).filter(Boolean))]
         .filter((value) => typeof value === "string")
-        .sort((first, second) => first.localeCompare(second)),
+        .sort((a, b) => a.localeCompare(b)),
     [courses]
   );
 
@@ -97,6 +68,7 @@ function PublicCourse() {
           course.level,
           ...(Array.isArray(course.objectives) ? course.objectives : []),
         ];
+
         const matchesSearch =
           !normalizedSearch ||
           searchableValues.some(
@@ -104,10 +76,12 @@ function PublicCourse() {
               typeof value === "string" &&
               value.toLowerCase().includes(normalizedSearch)
           );
-        const matchesCategory = !category || course.category === category;
-        const matchesLevel = !level || course.level === level;
 
-        return matchesSearch && matchesCategory && matchesLevel;
+        return (
+          matchesSearch &&
+          (!category || course.category === category) &&
+          (!level || course.level === level)
+        );
       })
       .sort((first, second) => {
         const firstDate = Date.parse(first[sortBy]) || 0;
@@ -133,7 +107,7 @@ function PublicCourse() {
         <Link to="/login">Login to EduLearn</Link>
       </header>
 
-      {!loading && !error && courses.length > 0 && (
+      {!isPending && !isError && courses.length > 0 && (
         <div className="courses-toolbar">
           <label className="course-filter">
             Search courses
@@ -147,40 +121,27 @@ function PublicCourse() {
 
           <label className="course-filter">
             Category
-            <select
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-            >
+            <select value={category} onChange={(event) => setCategory(event.target.value)}>
               <option value="">All categories</option>
               {categories.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
+                <option key={option} value={option}>{option}</option>
               ))}
             </select>
           </label>
 
           <label className="course-filter">
             Level
-            <select
-              value={level}
-              onChange={(event) => setLevel(event.target.value)}
-            >
+            <select value={level} onChange={(event) => setLevel(event.target.value)}>
               <option value="">All levels</option>
               {levels.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
+                <option key={option} value={option}>{option}</option>
               ))}
             </select>
           </label>
 
           <label className="course-filter">
             Sort by
-            <select
-              value={sortBy}
-              onChange={(event) => setSortBy(event.target.value)}
-            >
+            <select value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
               <option value="createdAt">Newest</option>
               <option value="publishedAt">Recently published</option>
             </select>
@@ -197,38 +158,34 @@ function PublicCourse() {
         </div>
       )}
 
-      {loading && <Loading message="Loading courses..." />}
+      {isPending && <Loading message="Loading courses..." />}
 
-      {!loading && error && (
+      {isError && (
         <div>
           <p className="error-message" role="alert">
-            {error}
+            {error?.message || "Unable to load courses. Please try again."}
           </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-          >
+          <button type="button" className="btn btn-primary" onClick={() => refetch()}>
             Retry
           </button>
         </div>
       )}
 
-      {!loading && !error && courses.length === 0 && (
+      {!isPending && !isError && courses.length === 0 && (
         <section className="empty-state">
           <h2>No courses available</h2>
           <p>There are no published courses in the catalog yet.</p>
         </section>
       )}
 
-      {!loading && !error && courses.length > 0 && visibleCourses.length === 0 && (
+      {!isPending && !isError && courses.length > 0 && visibleCourses.length === 0 && (
         <section className="empty-state">
           <h2>No matching courses</h2>
           <p>Try changing your search or filters.</p>
         </section>
       )}
 
-      {!loading && !error && visibleCourses.length > 0 && (
+      {!isPending && !isError && visibleCourses.length > 0 && (
         <section className="courses-list" aria-label="Available courses">
           {visibleCourses.map((course) => {
             const courseId = course.id || course._id;
@@ -244,17 +201,12 @@ function PublicCourse() {
                     <p>Duration: {course.estimatedDuration} minutes</p>
                   )}
                   {course.publishedAt && (
-                    <p>
-                      Published:{" "}
-                      {new Date(course.publishedAt).toLocaleDateString()}
-                    </p>
+                    <p>Published: {new Date(course.publishedAt).toLocaleDateString()}</p>
                   )}
                   <span>Published</span>
                 </div>
-                <Link
-                  className="btn btn-secondary"
-                  to={`/courses/${courseId}`}
-                >
+
+                <Link className="btn btn-secondary" to={`/courses/${courseId}`}>
                   View Details
                 </Link>
               </article>
