@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Button from "../../components/common/Button";
 import ErrorMessage from "../../components/common/ErrorMessage";
 import Loading from "../../components/common/Loading";
+import { queryKeys } from "../../lib/queryKeys";
 import { getCourseByIdApi } from "../../services/courses/api";
 import {
   completeModuleApi,
@@ -56,9 +59,41 @@ function readProgress(progress) {
   return progress;
 }
 
+function readCourse(response, courseId) {
+  const course = response?.data?.data;
+  const id = entityId(course);
+
+  if (
+    !course ||
+    String(id).toLowerCase() !== courseId.toLowerCase() ||
+    typeof course.title !== "string"
+  ) {
+    throw new Error("The server returned unexpected course details.");
+  }
+
+  return course;
+}
+
+function readModules(response) {
+  const modules = response?.data?.data;
+
+  if (!Array.isArray(modules)) {
+    throw new Error("The server returned an unexpected modules response.");
+  }
+
+  return modules.map((module) => {
+    const id = entityId(module);
+
+    if (!isObjectId(id) || typeof module.title !== "string") {
+      throw new Error("The server returned an invalid course module.");
+    }
+
+    return { ...module, id: String(id) };
+  });
+}
+
 function readResume(response, courseId, modules) {
   const resume = response?.data?.data;
-  const progress = resume?.progress;
 
   if (
     !resume ||
@@ -67,13 +102,14 @@ function readResume(response, courseId, modules) {
   ) {
     throw new Error("The server returned an unexpected course progression response.");
   }
-  readProgress(progress);
+
+  readProgress(resume.progress);
 
   const currentModuleId = entityId(resume.currentModule);
   const currentIndex = currentModuleId
     ? modules.findIndex(
-        (module) => module.id.toLowerCase() === currentModuleId.toLowerCase()
-      )
+      (module) => module.id.toLowerCase() === currentModuleId.toLowerCase()
+    )
     : -1;
 
   if (
@@ -86,41 +122,30 @@ function readResume(response, courseId, modules) {
   return { ...resume, currentIndex };
 }
 
-function readModules(response) {
-  const modules = response?.data?.data;
-  if (!Array.isArray(modules)) {
-    throw new Error("The server returned an unexpected modules response.");
-  }
-
-  return modules.map((module) => {
-    const id = entityId(module);
-    if (!isObjectId(id) || typeof module.title !== "string") {
-      throw new Error("The server returned an invalid course module.");
-    }
-    return { ...module, id: String(id) };
-  });
-}
-
 function readResources(response, moduleId) {
   const resources = response?.data?.data;
+
   if (!Array.isArray(resources)) {
     throw new Error("The server returned an unexpected resources response.");
   }
 
   return resources.map((resource) => {
     const id = entityId(resource);
+
     if (
       !isObjectId(id) ||
       String(resource.module).toLowerCase() !== moduleId.toLowerCase()
     ) {
       throw new Error("The server returned an invalid course resource.");
     }
+
     return { ...resource, id: String(id) };
   });
 }
 
 function readResourceProgress(response, moduleId, resources) {
   const progress = response?.data?.data;
+
   if (
     String(response?.data?.moduleId).toLowerCase() !== moduleId.toLowerCase() ||
     !Array.isArray(progress) ||
@@ -129,11 +154,14 @@ function readResourceProgress(response, moduleId, resources) {
     throw new Error("The server returned unexpected resource progress.");
   }
 
-  const resourceIds = new Set(resources.map((resource) => resource.id.toLowerCase()));
+  const resourceIds = new Set(
+    resources.map((resource) => resource.id.toLowerCase())
+  );
   const progressByResource = {};
 
   for (const item of progress) {
     const resourceId = String(item.resourceId || "").toLowerCase();
+
     if (
       !resourceIds.has(resourceId) ||
       typeof item.consulted !== "boolean" ||
@@ -141,6 +169,7 @@ function readResourceProgress(response, moduleId, resources) {
     ) {
       throw new Error("The server returned invalid resource progress.");
     }
+
     progressByResource[resourceId] = item.consulted;
   }
 
@@ -152,61 +181,54 @@ function isHttpUrl(value) {
 }
 
 function UploadedResourceContent({ moduleId, resource, onUnauthorized }) {
-  const requestKey = `${moduleId}:${resource.id}`;
   const [fileState, setFileState] = useState({
-    requestKey: "",
+    blob: null,
     url: "",
-    error: "",
   });
-  const currentFileState =
-    fileState.requestKey === requestKey ? fileState : null;
+
+  const objectUrl =
+    fileState.blob === fileQuery.data?.data ? fileState.url : "";
+
+  const fileQuery = useQuery({
+    queryKey: queryKeys.learning.file(moduleId, resource.id),
+    queryFn: ({ signal }) =>
+      getResourceFileApi(moduleId, resource.id, { signal }),
+    enabled: Boolean(moduleId && resource.id),
+  });
 
   useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    let objectUrl = "";
+    if (fileQuery.error?.response?.status === 401) {
+      onUnauthorized?.();
+    }
+  }, [fileQuery.error, onUnauthorized]);
 
-    getResourceFileApi(moduleId, resource.id, {
-      signal: controller.signal,
-    })
-      .then((response) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(response.data);
-        setFileState({ requestKey, url: objectUrl, error: "" });
-      })
-      .catch((error) => {
-        if (!active || controller.signal.aborted || error.code === "ERR_CANCELED") {
-          return;
-        }
-        if (error.response?.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-        setFileState({
-          requestKey,
-          url: "",
-          error:
-            error.response?.data?.message ||
-            "Unable to load this uploaded resource.",
-        });
-      });
+  useEffect(() => {
+  const blob = fileQuery.data?.data;
 
-    return () => {
-      active = false;
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [moduleId, onUnauthorized, requestKey, resource.id]);
+  if (!blob) return undefined;
 
-  if (!currentFileState) {
+  const url = URL.createObjectURL(blob);
+  setFileState({ blob, url });
+
+  return () => URL.revokeObjectURL(url);
+}, [fileQuery.data]);
+
+  if (fileQuery.isPending) {
     return <p role="status">Loading protected resource...</p>;
   }
 
-  if (currentFileState.error) {
-    return <ErrorMessage message={currentFileState.error} />;
+  if (fileQuery.isError) {
+    return (
+      <ErrorMessage
+        message={getErrorMessage(
+          fileQuery.error,
+          "Unable to load this uploaded resource."
+        )}
+      />
+    );
   }
 
-  if (!currentFileState.url) {
+  if (!objectUrl) {
     return <p role="status">Preparing protected resource...</p>;
   }
 
@@ -214,7 +236,7 @@ function UploadedResourceContent({ moduleId, resource, onUnauthorized }) {
     return (
       <img
         className="learning-resource-media"
-        src={currentFileState.url}
+        src={objectUrl}
         alt={resource.originalName || "Course resource"}
       />
     );
@@ -224,7 +246,7 @@ function UploadedResourceContent({ moduleId, resource, onUnauthorized }) {
     return (
       <iframe
         className="learning-resource-document"
-        src={currentFileState.url}
+        src={objectUrl}
         title={resource.originalName || "Course document"}
       />
     );
@@ -260,7 +282,12 @@ function ResourceContent({ moduleId, resource, onUnauthorized }) {
   if (resource.type === "video") {
     return (
       <div>
-        <video className="learning-resource-media" controls preload="metadata" src={url}>
+        <video
+          className="learning-resource-media"
+          controls
+          preload="metadata"
+          src={url}
+        >
           Your browser cannot play this video.
         </video>
         <p>
@@ -298,294 +325,224 @@ function ResourceContent({ moduleId, resource, onUnauthorized }) {
 function LearningPlayer({ onUnauthorized }) {
   const { courseId, moduleId } = useParams();
   const navigate = useNavigate();
-  const [retryCount, setRetryCount] = useState(0);
-  const [pageState, setPageState] = useState({
-    loading: true,
-    error: "",
-    notFound: false,
-    data: null,
-  });
+  const queryClient = useQueryClient();
+
   const [selectedResourceIndex, setSelectedResourceIndex] = useState(0);
-  const [consultedResources, setConsultedResources] = useState({});
-  const [resourceAction, setResourceAction] = useState({
-    loadingId: "",
-    error: "",
-    message: "",
-  });
+  const [resourceMessage, setResourceMessage] = useState("");
+  const [resourceError, setResourceError] = useState("");
   const [progressError, setProgressError] = useState("");
-  const [moduleAction, setModuleAction] = useState({
-    loading: false,
-    error: "",
-    message: "",
-  });
-  const pendingResources = useRef(new Set());
-  const requestKey = `${courseId}:${moduleId || "current"}:${retryCount}`;
+  const [moduleMessage, setModuleMessage] = useState("");
+  const [moduleError, setModuleError] = useState("");
+
   const validCourseId = isObjectId(courseId);
   const validModuleId = !moduleId || isObjectId(moduleId);
 
+  const courseQuery = useQuery({
+    queryKey: queryKeys.learning.course(courseId),
+    queryFn: ({ signal }) =>
+      getCourseByIdApi(courseId, { signal }).then((response) =>
+        readCourse(response, courseId)
+      ),
+    enabled: validCourseId,
+  });
+
+  const modulesQuery = useQuery({
+    queryKey: queryKeys.learning.modules(courseId),
+    queryFn: ({ signal }) =>
+      getCourseModulesApi(courseId, { signal }).then(readModules),
+    enabled: validCourseId,
+  });
+
+  const resumeQuery = useQuery({
+    queryKey: queryKeys.learning.resume(courseId),
+    queryFn: ({ signal }) =>
+      getCourseResumeApi(courseId, { signal }).then((response) =>
+        readResume(response, courseId, modulesQuery.data)
+      ),
+    enabled: validCourseId && modulesQuery.isSuccess,
+  });
+
+  const selectedModuleIndex = modulesQuery.data?.findIndex(
+    (module) => module.id.toLowerCase() === (moduleId || "").toLowerCase()
+  ) ?? -1;
+
+  const selectedModule =
+    selectedModuleIndex >= 0
+      ? modulesQuery.data[selectedModuleIndex]
+      : null;
+
+  const isLocked =
+    Boolean(selectedModule && resumeQuery.data) &&
+    getModuleStatus(
+      selectedModuleIndex,
+      resumeQuery.data.currentIndex,
+      resumeQuery.data,
+      false
+    ) === "locked";
+
+  const resourcesQuery = useQuery({
+    queryKey: queryKeys.learning.resources(selectedModule?.id),
+    queryFn: ({ signal }) =>
+      getModuleResourcesApi(selectedModule.id, { signal }).then((response) =>
+        readResources(response, selectedModule.id)
+      ),
+    enabled: Boolean(
+      selectedModule && resumeQuery.isSuccess && !isLocked
+    ),
+  });
+
+  const resourceProgressQuery = useQuery({
+    queryKey: queryKeys.learning.resourceProgress(selectedModule?.id),
+    queryFn: ({ signal }) =>
+      getModuleResourceProgressApi(selectedModule.id, { signal }).then(
+        (response) =>
+          readResourceProgress(
+            response,
+            selectedModule.id,
+            resourcesQuery.data
+          )
+      ),
+    enabled: Boolean(
+      selectedModule &&
+      resourcesQuery.isSuccess &&
+      !isLocked
+    ),
+  });
+
+  const progressQuery = useQuery({
+    queryKey: queryKeys.learning.progress(courseId),
+    queryFn: ({ signal }) =>
+      getCourseProgressApi(courseId, { signal }).then((response) =>
+        readProgress(response?.data?.data)
+      ),
+    enabled: false,
+  });
+
+  const consultMutation = useMutation({
+    mutationFn: (resourceId) => consultResourceApi(resourceId),
+  });
+
+  const completeMutation = useMutation({
+    mutationFn: (id) => completeModuleApi(id),
+  });
+
+  const isLoading =
+    courseQuery.isPending ||
+    modulesQuery.isPending ||
+    (modulesQuery.isSuccess && resumeQuery.isPending) ||
+    (Boolean(selectedModule) &&
+      !isLocked &&
+      (resourcesQuery.isPending || resourceProgressQuery.isPending));
+
+  const queries = [
+    courseQuery,
+    modulesQuery,
+    resumeQuery,
+    resourcesQuery,
+    resourceProgressQuery,
+    progressQuery,
+  ];
+
+  const queryError = queries.find(
+    (query) => query.isError && query.error
+  )?.error;
+
   useEffect(() => {
-    if (!validCourseId || !validModuleId) return undefined;
-
-    const controller = new AbortController();
-    let active = true;
-
-    const loadPlayer = async () => {
-      setPageState({ loading: true, error: "", notFound: false, data: null });
-      setSelectedResourceIndex(0);
-      setConsultedResources({});
-      setResourceAction({ loadingId: "", error: "", message: "" });
-      setProgressError("");
-      setModuleAction({ loading: false, error: "", message: "" });
-
-      try {
-        const courseResponse = await getCourseByIdApi(courseId, {
-          signal: controller.signal,
-        });
-
-        const course = courseResponse?.data?.data;
-        const resolvedCourseId = entityId(course);
-        if (
-          !course ||
-          String(resolvedCourseId).toLowerCase() !== courseId.toLowerCase() ||
-          typeof course.title !== "string"
-        ) {
-          throw new Error("The server returned unexpected course details.");
-        }
-
-        const modulesResponse = await getCourseModulesApi(courseId, {
-          signal: controller.signal,
-        });
-        const modules = readModules(modulesResponse);
-        const resumeResponse = await getCourseResumeApi(courseId, {
-          signal: controller.signal,
-        });
-        const resume = readResume(resumeResponse, courseId, modules);
-
-        if (!moduleId) {
-          if (resume.currentModule) {
-            navigate(
-              `/learn/${courseId}/modules/${entityId(resume.currentModule)}`,
-              { replace: true }
-            );
-            return;
-          }
-
-          if (active) {
-            setPageState({
-              loading: false,
-              error: "",
-              notFound: false,
-              data: {
-                course,
-                modules,
-                resume,
-                module: null,
-                resources: [],
-                locked: false,
-              },
-            });
-          }
-          return;
-        }
-
-        const selectedModuleIndex = modules.findIndex(
-          (module) => module.id.toLowerCase() === moduleId.toLowerCase()
-        );
-        if (selectedModuleIndex < 0) {
-          if (active) {
-            setPageState({
-              loading: false,
-              error: "",
-              notFound: true,
-              data: null,
-            });
-          }
-          return;
-        }
-
-        const selectedModule = modules[selectedModuleIndex];
-        const status = getModuleStatus(
-          selectedModuleIndex,
-          resume.currentIndex,
-          resume,
-          false
-        );
-
-        if (status === "locked") {
-          if (active) {
-            setPageState({
-              loading: false,
-              error: "",
-              notFound: false,
-              data: {
-                course,
-                modules,
-                resume,
-                module: selectedModule,
-                moduleIndex: selectedModuleIndex,
-                resources: [],
-                locked: true,
-              },
-            });
-          }
-          return;
-        }
-
-        const resourcesResponse = await getModuleResourcesApi(
-          selectedModule.id,
-          { signal: controller.signal }
-        );
-        const resources = readResources(resourcesResponse, selectedModule.id);
-        const resourceProgressResponse = await getModuleResourceProgressApi(
-          selectedModule.id,
-          { signal: controller.signal }
-        );
-        const resourceProgress = readResourceProgress(
-          resourceProgressResponse,
-          selectedModule.id,
-          resources
-        );
-
-        if (active) {
-          setConsultedResources(resourceProgress);
-          setPageState({
-            loading: false,
-            error: "",
-            notFound: false,
-            data: {
-              course,
-              modules,
-              resume,
-              module: selectedModule,
-              moduleIndex: selectedModuleIndex,
-              resources,
-              locked: false,
-            },
-          });
-        }
-      } catch (error) {
-        if (
-          !active ||
-          controller.signal.aborted ||
-          error.code === "ERR_CANCELED"
-        ) {
-          return;
-        }
-
-        if (error.response?.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
-
-        const notFound = [400, 404].includes(error.response?.status);
-        setPageState({
-          loading: false,
-          error: notFound
-            ? ""
-            : error.response?.status === 403
-              ? "You need an active enrollment in this course to use the Learning Player."
-              : getErrorMessage(error, "Unable to load the Learning Player."),
-          notFound,
-          data: null,
-        });
-      }
-    };
-
-    void loadPlayer();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
+    if (
+      queryError?.response?.status === 401 ||
+      consultMutation.error?.response?.status === 401 ||
+      completeMutation.error?.response?.status === 401
+    ) {
+      onUnauthorized?.();
+    }
   }, [
-    courseId,
-    moduleId,
-    navigate,
+    queryError,
+    consultMutation.error,
+    completeMutation.error,
     onUnauthorized,
-    requestKey,
-    validCourseId,
-    validModuleId,
   ]);
 
-  const data = pageState.data;
-  const currentResource = data?.resources[selectedResourceIndex] || null;
-  const hasConsultedCurrentModule = Boolean(
-    data?.resources.some((resource) => consultedResources[resource.id])
+  useEffect(() => {
+    if (
+      !moduleId &&
+      resumeQuery.isSuccess &&
+      resumeQuery.data.currentModule
+    ) {
+      navigate(
+        `/learn/${courseId}/modules/${entityId(resumeQuery.data.currentModule)}`,
+        { replace: true }
+      );
+    }
+  }, [courseId, moduleId, navigate, resumeQuery.data, resumeQuery.isSuccess]);
+
+  useEffect(() => {
+  const timeoutId = setTimeout(() => {
+    setSelectedResourceIndex(0);
+    setResourceMessage("");
+    setResourceError("");
+    setProgressError("");
+    setModuleMessage("");
+    setModuleError("");
+  }, 0);
+
+  return () => clearTimeout(timeoutId);
+}, [courseId, moduleId]);
+
+  const resources = resourcesQuery.data || [];
+  const consultedResources = resourceProgressQuery.data || {};
+  const currentResource = resources[selectedResourceIndex] || null;
+
+  const hasConsultedCurrentModule = resources.some(
+    (resource) => consultedResources[resource.id.toLowerCase()]
   );
-  const currentModuleStatus =
-    data?.module
-      ? getModuleStatus(
-          data.moduleIndex,
-          data.resume.currentIndex,
-          data.resume,
-          hasConsultedCurrentModule
-        )
-      : "";
+
+  const currentModuleStatus = selectedModule
+    ? getModuleStatus(
+      selectedModuleIndex,
+      resumeQuery.data.currentIndex,
+      resumeQuery.data,
+      hasConsultedCurrentModule
+    )
+    : "";
 
   const handleConsultResource = async () => {
     if (
       !currentResource ||
-      resourceAction.loadingId ||
-      consultedResources[currentResource.id] ||
-      pendingResources.current.has(currentResource.id)
+      consultedResources[currentResource.id.toLowerCase()] ||
+      consultMutation.isPending
     ) {
       return;
     }
 
-    pendingResources.current.add(currentResource.id);
-    setResourceAction({ loadingId: currentResource.id, error: "", message: "" });
+    setResourceMessage("");
+    setResourceError("");
+    setProgressError("");
 
     try {
-      const response = await consultResourceApi(currentResource.id);
+      const response = await consultMutation.mutateAsync(currentResource.id);
       const progress = response?.data?.data;
+
       if (
         !progress ||
         String(progress.resource).toLowerCase() !==
-          currentResource.id.toLowerCase() ||
+        currentResource.id.toLowerCase() ||
         progress.consulted !== true
       ) {
         throw new Error("The server did not confirm resource consultation.");
       }
 
-      setConsultedResources((current) => ({
-        ...current,
-        [currentResource.id.toLowerCase()]: true,
-      }));
-      setResourceAction({
-        loadingId: "",
-        error: "",
-        message: "The backend recorded this resource as consulted.",
+      setResourceMessage("The backend recorded this resource as consulted.");
+
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.learning.resourceProgress(selectedModule.id),
       });
 
       try {
-        const [resourceProgressResponse, progressResponse] = await Promise.all([
-          getModuleResourceProgressApi(data.module.id),
-          getCourseProgressApi(courseId),
-        ]);
-        setConsultedResources(
-          readResourceProgress(
-            resourceProgressResponse,
-            data.module.id,
-            data.resources
-          )
-        );
-        const updatedProgress = progressResponse?.data?.data;
-        readProgress(updatedProgress);
-        setPageState((current) => ({
-          ...current,
-          data: current.data
-            ? { ...current.data, progress: updatedProgress }
-            : current.data,
-        }));
-        setProgressError("");
-      } catch (progressRequestError) {
-        if (progressRequestError.response?.status === 401) {
-          onUnauthorized?.();
-          return;
-        }
+        await progressQuery.refetch();
+      } catch (error) {
         setProgressError(
           getErrorMessage(
-            progressRequestError,
+            error,
             "The resource was recorded, but course progress could not be refreshed."
           )
         );
@@ -595,58 +552,63 @@ function LearningPlayer({ onUnauthorized }) {
         onUnauthorized?.();
         return;
       }
-      setResourceAction({
-        loadingId: "",
-        error: getErrorMessage(error, "Unable to mark this resource as completed."),
-        message: "",
-      });
-    } finally {
-      pendingResources.current.delete(currentResource.id);
+
+      setResourceError(
+        getErrorMessage(error, "Unable to mark this resource as completed.")
+      );
     }
   };
 
   const handleCompleteModule = async () => {
     if (
-      !data?.module ||
+      !selectedModule ||
       currentModuleStatus === "completed" ||
-      moduleAction.loading
+      completeMutation.isPending
     ) {
       return;
     }
 
-    setModuleAction({ loading: true, error: "", message: "" });
+    setModuleMessage("");
+    setModuleError("");
+
     try {
-      const completionResponse = await completeModuleApi(data.module.id);
-      const completion = completionResponse?.data?.data;
+      const response = await completeMutation.mutateAsync(selectedModule.id);
+      const completion = response?.data?.data;
+
       if (
         !completion ||
         completion.status !== "completed" ||
-        String(completion.module).toLowerCase() !== data.module.id.toLowerCase()
+        String(completion.module).toLowerCase() !==
+        selectedModule.id.toLowerCase()
       ) {
         throw new Error("The server did not confirm module completion.");
       }
 
-      const resumeResponse = await getCourseResumeApi(courseId);
-      const updatedResume = readResume(resumeResponse, courseId, data.modules);
-      setPageState((current) => ({
-        ...current,
-        data: current.data
-          ? {
-              ...current.data,
-              resume: updatedResume,
-              progress: updatedResume.progress,
-            }
-          : current.data,
-      }));
-      setModuleAction({
-        loading: false,
-        error: "",
-        message: "Module completion was confirmed by the backend.",
-      });
+      const updatedResumeResponse = await getCourseResumeApi(courseId);
+      const updatedResume = readResume(
+        updatedResumeResponse,
+        courseId,
+        modulesQuery.data
+      );
+
+      queryClient.setQueryData(
+        queryKeys.learning.resume(courseId),
+        updatedResume
+      );
+
+      if (updatedResume.progress) {
+        queryClient.setQueryData(
+          queryKeys.learning.progress(courseId),
+          updatedResume.progress
+        );
+      }
+
+      setModuleMessage("Module completion was confirmed by the backend.");
 
       if (updatedResume.currentModule) {
         const nextModuleId = entityId(updatedResume.currentModule);
-        if (nextModuleId.toLowerCase() !== data.module.id.toLowerCase()) {
+
+        if (nextModuleId.toLowerCase() !== selectedModule.id.toLowerCase()) {
           navigate(`/learn/${courseId}/modules/${nextModuleId}`);
         }
       }
@@ -655,15 +617,14 @@ function LearningPlayer({ onUnauthorized }) {
         onUnauthorized?.();
         return;
       }
-      setModuleAction({
-        loading: false,
-        error: getErrorMessage(error, "Unable to complete this module."),
-        message: "",
-      });
+
+      setModuleError(
+        getErrorMessage(error, "Unable to complete this module.")
+      );
     }
   };
 
-  if (!validCourseId || !validModuleId || pageState.notFound) {
+  if (!validCourseId || !validModuleId) {
     return (
       <main className="page">
         <h1>Learning content not found</h1>
@@ -673,31 +634,71 @@ function LearningPlayer({ onUnauthorized }) {
     );
   }
 
-  if (pageState.loading) {
+  if (isLoading) {
     return <Loading message="Loading your course and progress..." />;
   }
 
-  if (pageState.error) {
+  if (queryError) {
+    const notFound = [400, 404].includes(queryError.response?.status);
+
+    if (notFound) {
+      return (
+        <main className="page">
+          <h1>Learning content not found</h1>
+          <ErrorMessage message="The course or module ID is invalid or unavailable." />
+          <Link to="/learner">Back to My Courses</Link>
+        </main>
+      );
+    }
+
+    const message =
+      queryError.response?.status === 403
+        ? "You need an active enrollment in this course to use the Learning Player."
+        : getErrorMessage(queryError, "Unable to load the Learning Player.");
+
     return (
       <main className="page">
         <h1>Learning Player</h1>
-        <ErrorMessage message={pageState.error} />
-        <Button onClick={() => setRetryCount((count) => count + 1)}>
+        <ErrorMessage message={message} />
+        <Button
+          onClick={() => {
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.learning.all,
+            });
+          }}
+        >
           Retry
         </Button>
       </main>
     );
   }
 
-  if (!data) return null;
+  if (!courseQuery.data || !modulesQuery.data || !resumeQuery.data) {
+    return null;
+  }
 
-  const progress = data.progress || data.resume.progress;
+  if (moduleId && !selectedModule) {
+    return (
+      <main className="page">
+        <h1>Learning content not found</h1>
+        <ErrorMessage message="The course or module ID is invalid or unavailable." />
+        <Link to="/learner">Back to My Courses</Link>
+      </main>
+    );
+  }
+
+  if (!moduleId && resumeQuery.data.currentModule) {
+    return <Loading message="Opening your current module..." />;
+  }
+
+  const progress = progressQuery.data || resumeQuery.data.progress;
+
   const getStatusForModule = (module, index) =>
     getModuleStatus(
       index,
-      data.resume.currentIndex,
-      data.resume,
-      module.id === data.module?.id && hasConsultedCurrentModule
+      resumeQuery.data.currentIndex,
+      resumeQuery.data,
+      module.id === selectedModule?.id && hasConsultedCurrentModule
     );
 
   return (
@@ -705,17 +706,19 @@ function LearningPlayer({ onUnauthorized }) {
       <p>
         <Link to="/learner">My Courses</Link>
       </p>
+
       <header className="page-header">
         <div>
-          <h1>{data.course.title}</h1>
+          <h1>{courseQuery.data.title}</h1>
           <p>
-            {data.module
-              ? data.module.title
-              : data.resume.courseCompleted
+            {selectedModule
+              ? selectedModule.title
+              : resumeQuery.data.courseCompleted
                 ? "Course completed"
                 : "Course modules"}
           </p>
         </div>
+
         <div className="learning-progress" aria-label="Course progress">
           <strong>{progress.percentage}% complete</strong>
           <progress max="100" value={progress.percentage}>
@@ -732,13 +735,15 @@ function LearningPlayer({ onUnauthorized }) {
       <div className="learning-player">
         <aside className="learning-sidebar" aria-label="Course modules">
           <h2>Modules</h2>
-          {data.modules.length === 0 ? (
+
+          {modulesQuery.data.length === 0 ? (
             <p>This course does not have any published modules yet.</p>
           ) : (
             <ol className="learning-module-list">
-              {data.modules.map((module, index) => {
+              {modulesQuery.data.map((module, index) => {
                 const status = getStatusForModule(module, index);
-                const selected = module.id === data.module?.id;
+                const selected = module.id === selectedModule?.id;
+
                 return (
                   <li key={module.id}>
                     <button
@@ -747,9 +752,7 @@ function LearningPlayer({ onUnauthorized }) {
                       disabled={status === "locked"}
                       aria-current={selected ? "page" : undefined}
                       onClick={() =>
-                        navigate(
-                          `/learn/${courseId}/modules/${module.id}`
-                        )
+                        navigate(`/learn/${courseId}/modules/${module.id}`)
                       }
                     >
                       <span>{module.title}</span>
@@ -763,17 +766,19 @@ function LearningPlayer({ onUnauthorized }) {
         </aside>
 
         <section className="learning-content-panel">
-          {data.resume.courseCompleted && !data.module ? (
+          {resumeQuery.data.courseCompleted && !selectedModule ? (
             <div className="empty-state">
               <h2>Course completed</h2>
               <p>The backend confirms that all published modules are complete.</p>
             </div>
-          ) : !data.module ? (
+          ) : !selectedModule ? (
             <div className="empty-state">
               <h2>No learning modules available</h2>
-              <p>There are no published modules to display for this course yet.</p>
+              <p>
+                There are no published modules to display for this course yet.
+              </p>
             </div>
-          ) : data.locked ? (
+          ) : isLocked ? (
             <div className="empty-state" role="status">
               <h2>Module locked</h2>
               <p>
@@ -785,19 +790,20 @@ function LearningPlayer({ onUnauthorized }) {
             <>
               <div className="learning-module-heading">
                 <div>
-                  <h2>{data.module.title}</h2>
+                  <h2>{selectedModule.title}</h2>
                   <p>
-                    Module status: <strong>{statusLabels[currentModuleStatus]}</strong>
+                    Module status:{" "}
+                    <strong>{statusLabels[currentModuleStatus]}</strong>
                   </p>
                 </div>
                 <span>
-                  Module {data.moduleIndex + 1} of {data.modules.length}
+                  Module {selectedModuleIndex + 1} of {modulesQuery.data.length}
                 </span>
               </div>
 
-              {data.module.description && <p>{data.module.description}</p>}
+              {selectedModule.description && <p>{selectedModule.description}</p>}
 
-              {data.resources.length === 0 ? (
+              {resources.length === 0 ? (
                 <div className="empty-state">
                   <h3>No resources in this module</h3>
                   <p>
@@ -807,8 +813,11 @@ function LearningPlayer({ onUnauthorized }) {
                 </div>
               ) : (
                 <>
-                  <nav className="learning-resource-navigation" aria-label="Resources">
-                    {data.resources.map((resource, index) => (
+                  <nav
+                    className="learning-resource-navigation"
+                    aria-label="Resources"
+                  >
+                    {resources.map((resource, index) => (
                       <button
                         key={resource.id}
                         type="button"
@@ -818,7 +827,9 @@ function LearningPlayer({ onUnauthorized }) {
                         onClick={() => setSelectedResourceIndex(index)}
                       >
                         Resource {index + 1}
-                        {consultedResources[resource.id] ? " · Consulted" : ""}
+                        {consultedResources[resource.id.toLowerCase()]
+                          ? " · Consulted"
+                          : ""}
                       </button>
                     ))}
                   </nav>
@@ -828,35 +839,43 @@ function LearningPlayer({ onUnauthorized }) {
                       <header>
                         <h3>
                           {currentResource.originalName ||
-                            `${currentResource.type || "Resource"} ${
-                              currentResource.order || selectedResourceIndex + 1
+                            `${currentResource.type || "Resource"} ${currentResource.order || selectedResourceIndex + 1
                             }`}
                         </h3>
                         <span>
-                          {selectedResourceIndex + 1} of {data.resources.length}
+                          {selectedResourceIndex + 1} of {resources.length}
                         </span>
                       </header>
+
                       <ResourceContent
-                        moduleId={data.module.id}
+                        moduleId={selectedModule.id}
                         resource={currentResource}
                         onUnauthorized={onUnauthorized}
                       />
+
                       <div className="learning-resource-actions">
                         {currentModuleStatus !== "completed" && (
                           <Button
                             onClick={handleConsultResource}
                             disabled={
-                              resourceAction.loadingId === currentResource.id ||
-                              Boolean(consultedResources[currentResource.id])
+                              consultMutation.isPending ||
+                              Boolean(
+                                consultedResources[
+                                currentResource.id.toLowerCase()
+                                ]
+                              )
                             }
                           >
-                            {resourceAction.loadingId === currentResource.id
+                            {consultMutation.isPending
                               ? "Saving..."
-                              : consultedResources[currentResource.id]
+                              : consultedResources[
+                                currentResource.id.toLowerCase()
+                              ]
                                 ? "Marked as completed"
                                 : "Mark as completed"}
                           </Button>
                         )}
+
                         <div>
                           <Button
                             variant="secondary"
@@ -867,10 +886,11 @@ function LearningPlayer({ onUnauthorized }) {
                           >
                             Previous resource
                           </Button>
+
                           <Button
                             variant="secondary"
                             disabled={
-                              selectedResourceIndex >= data.resources.length - 1
+                              selectedResourceIndex >= resources.length - 1
                             }
                             onClick={() =>
                               setSelectedResourceIndex((index) => index + 1)
@@ -880,17 +900,21 @@ function LearningPlayer({ onUnauthorized }) {
                           </Button>
                         </div>
                       </div>
+
                       <p className="learning-api-note">
                         Resource consultation state is loaded from the backend
                         and restored when you return to this module.
                       </p>
-                      {resourceAction.message && (
-                        <p role="status">{resourceAction.message}</p>
+
+                      {resourceMessage && (
+                        <p role="status">{resourceMessage}</p>
                       )}
-                      {resourceAction.error && (
-                        <ErrorMessage message={resourceAction.error} />
+                      {resourceError && (
+                        <ErrorMessage message={resourceError} />
                       )}
-                      {progressError && <ErrorMessage message={progressError} />}
+                      {progressError && (
+                        <ErrorMessage message={progressError} />
+                      )}
                     </article>
                   )}
                 </>
@@ -902,16 +926,15 @@ function LearningPlayer({ onUnauthorized }) {
                 <div className="learning-module-actions">
                   <Button
                     onClick={handleCompleteModule}
-                    disabled={moduleAction.loading}
+                    disabled={completeMutation.isPending}
                   >
-                    {moduleAction.loading ? "Completing..." : "Complete module"}
+                    {completeMutation.isPending
+                      ? "Completing..."
+                      : "Complete module"}
                   </Button>
-                  {moduleAction.message && (
-                    <p role="status">{moduleAction.message}</p>
-                  )}
-                  {moduleAction.error && (
-                    <ErrorMessage message={moduleAction.error} />
-                  )}
+
+                  {moduleMessage && <p role="status">{moduleMessage}</p>}
+                  {moduleError && <ErrorMessage message={moduleError} />}
                 </div>
               )}
             </>
