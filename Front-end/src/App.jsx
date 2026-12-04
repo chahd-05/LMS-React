@@ -10,6 +10,8 @@ import {
   useNavigate,
 } from "react-router";
 
+import { useDispatch, useSelector } from "react-redux";
+
 import AdminLayout from "./components/layouts/AdminLayout";
 import LearnerLayout from "./components/layouts/LearnerLayout";
 import TrainerLayout from "./components/layouts/TrainerLayout";
@@ -29,8 +31,6 @@ import PublicCourse from "./pages/PublicCourse";
 import ProtectedView from "./components/layouts/ProtectedView";
 import Loading from "./components/common/Loading";
 
-import { useDispatch, useSelector } from "react-redux";
-
 import { queryClient } from "./lib/queryClient";
 import { queryKeys } from "./lib/queryKeys";
 
@@ -46,13 +46,7 @@ import {
   restoreSession,
 } from "./features/auth/authThunks";
 
-// Courses services
-import {
-  getCoursesApi,
-  createCourseApi,
-  updateCourseApi,
-  updateCourseStatusApi,
-} from "./services/courses/api";
+import { useManagedCourses } from "./features/courses/useManagedCourses";
 
 // Users services
 import {
@@ -84,28 +78,10 @@ function App() {
 
   const [accessError, setAccessError] = useState("");
 
-  // Trainer/Admin courses state
-  const [courses, setCourses] = useState([]);
-  const [coursesLoading, setCoursesLoading] = useState(false);
-  const [coursesError, setCoursesError] = useState("");
-
-  // Admin users state
+  // Admin users state remains local for its dedicated migration task.
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState("");
-
-  const normalizeCourseStatus = useCallback((course) => {
-    const rawStatus =
-      course.status || course.publicationStatus || "draft";
-
-    const status = String(rawStatus).trim().toLowerCase();
-
-    if (["draft", "published", "archived"].includes(status)) {
-      return status;
-    }
-
-    return "draft";
-  }, []);
 
   const handleLogout = useCallback(() => {
     localStorage.removeItem("token");
@@ -113,9 +89,16 @@ function App() {
 
     setAccessError("");
 
-    setCourses([]);
-    setCoursesLoading(false);
-    setCoursesError("");
+    // Remove private course data when the session ends.
+    queryClient.removeQueries({
+      queryKey: queryKeys.courses.list({ role: "trainer" }),
+      exact: true,
+    });
+
+    queryClient.removeQueries({
+      queryKey: queryKeys.courses.list({ role: "admin" }),
+      exact: true,
+    });
 
     queryClient.removeQueries({
       queryKey: queryKeys.enrollments.all,
@@ -144,89 +127,38 @@ function App() {
     [handleLogout]
   );
 
-  const handleLoadCourses = useCallback(
-    async (role) => {
-      if (role !== "trainer" && role !== "admin") {
-        setCoursesError(
-          "Unable to load courses for this user role."
-        );
-        return;
-      }
+  // Trainer/Admin courses are managed by TanStack Query.
+  const coursesRole =
+    ["trainer", "admin"].includes(currentUser?.role)
+      ? currentUser.role
+      : null;
 
-      setCoursesLoading(true);
-      setCoursesError("");
+  const {
+    coursesQuery,
+    createCourseMutation,
+    updateCourseMutation,
+    updateCourseStatusMutation,
+  } = useManagedCourses(coursesRole, handleApiError);
 
-      try {
-        const response = await getCoursesApi(role);
-        const responseData = response.data;
-        const responseCourses = responseData?.data;
+  const courses = coursesQuery.data ?? [];
+  const coursesLoading = coursesQuery.isFetching;
 
-        const hasExpectedResponseShape =
-          role !== "trainer" ||
-          typeof responseData?.message === "string";
-
-        const hasCompleteCourses =
-          Array.isArray(responseCourses) &&
-          responseCourses.every((course) => {
-            const rawStatus =
-              course?.status || course?.publicationStatus;
-
-            return (
-              course &&
-              typeof course === "object" &&
-              (course.id || course._id) &&
-              ["draft", "published", "archived"].includes(
-                String(rawStatus || "").trim().toLowerCase()
-              )
-            );
-          });
-
-        if (!hasExpectedResponseShape || !hasCompleteCourses) {
-          throw new Error("Unexpected courses response.");
-        }
-
-        const coursesWithIds = responseCourses.map((course) => ({
-          ...course,
-          id: course.id || course._id,
-          status: normalizeCourseStatus(course),
-        }));
-
-        setCourses(coursesWithIds);
-      } catch (error) {
-        handleApiError(error);
-
-        setCoursesError(
-          error.response?.data?.message ||
-            "Unable to load courses."
-        );
-      } finally {
-        setCoursesLoading(false);
-      }
-    },
-    [handleApiError, normalizeCourseStatus]
-  );
-
-  // Load courses only for Trainer and Admin.
-  // Learner data is managed by TanStack Query.
-  useEffect(() => {
-  if (
-    !currentUser ||
-    !["trainer", "admin"].includes(currentUser.role)
-  ) {
-    return;
-  }
-
-  const timeoutId = setTimeout(() => {
-    void handleLoadCourses(currentUser.role);
-  }, 0);
-
-  return () => clearTimeout(timeoutId);
-}, [currentUser, handleLoadCourses]);
+  const coursesError =
+    coursesQuery.error?.response?.data?.message ||
+    coursesQuery.error?.message ||
+    "";
 
   const handleLogin = async ({ email, password }) => {
-    setCourses([]);
-    setCoursesLoading(false);
-    setCoursesError("");
+    // Prevent previous account's private course data from being reused.
+    queryClient.removeQueries({
+      queryKey: queryKeys.courses.list({ role: "trainer" }),
+      exact: true,
+    });
+
+    queryClient.removeQueries({
+      queryKey: queryKeys.courses.list({ role: "admin" }),
+      exact: true,
+    });
 
     setUsers([]);
     setUsersLoading(false);
@@ -255,6 +187,7 @@ function App() {
     }
   };
 
+  // Admin users handlers
   const handleLoadUsers = async () => {
     setUsersLoading(true);
     setUsersError("");
@@ -310,71 +243,15 @@ function App() {
     }
   };
 
-  const handleCreateCourse = async (courseData) => {
-    try {
-      const response = await createCourseApi(courseData);
-      return response.data;
-    } catch (error) {
-      handleApiError(error);
-      throw error;
-    }
-  };
+  // Course mutations are handled by TanStack Query.
+  const handleCreateCourse = (courseData) =>
+    createCourseMutation.mutateAsync(courseData);
 
-  const handleUpdateCourse = async (courseId, courseData) => {
-    try {
-      const response = await updateCourseApi(courseId, courseData);
-      return response.data;
-    } catch (error) {
-      handleApiError(error);
-      throw error;
-    }
-  };
+  const handleUpdateCourse = (courseId, courseData) =>
+    updateCourseMutation.mutateAsync({ courseId, courseData });
 
-  const handleUpdateCourseStatus = async (courseId, status) => {
-    try {
-      const response = await updateCourseStatusApi(courseId, status);
-      const updatedCourse = response.data?.data;
-      const updatedCourseId =
-        updatedCourse?.id || updatedCourse?._id;
-
-      if (
-        !updatedCourse ||
-        String(updatedCourseId) !== String(courseId)
-      ) {
-        throw new Error(
-          "The course status response was invalid."
-        );
-      }
-
-      const normalizedStatus =
-        normalizeCourseStatus(updatedCourse);
-
-      if (normalizedStatus !== status) {
-        throw new Error(
-          "The server returned an unexpected course status."
-        );
-      }
-
-      const courseWithUpdatedStatus = {
-        ...updatedCourse,
-        id: updatedCourseId,
-        status: normalizedStatus,
-      };
-
-      setCourses((currentCourses) =>
-        currentCourses.map((course) =>
-          String(course.id || course._id) === String(courseId)
-            ? { ...course, ...courseWithUpdatedStatus }
-            : course
-        )
-      );
-
-      return response.data;
-    } catch (error) {
-      handleApiError(error);
-      throw error;
-    }
-  };
+  const handleUpdateCourseStatus = (courseId, status) =>
+    updateCourseStatusMutation.mutateAsync({ courseId, status });
 
   const homePath =
     currentUser?.role === "learner"
@@ -492,9 +369,7 @@ function App() {
                   courses={courses}
                   loading={coursesLoading}
                   error={coursesError}
-                  onRefreshCourses={() =>
-                    handleLoadCourses("trainer")
-                  }
+                  onRefreshCourses={() => coursesQuery.refetch()}
                   canManageCourses={true}
                   onCreateCourse={handleCreateCourse}
                   onUpdateCourse={handleUpdateCourse}
@@ -560,13 +435,7 @@ function App() {
                 )}
 
                 <nav className="page-navigation">
-                  <Link
-                    to="/admin/courses"
-                    onClick={() => handleLoadCourses("admin")}
-                  >
-                    Courses
-                  </Link>
-
+                  <Link to="/admin/courses">Courses</Link>
                   <Link
                     to="/admin/users"
                     onClick={handleLoadUsers}
@@ -579,9 +448,7 @@ function App() {
                   courses={courses}
                   loading={coursesLoading}
                   error={coursesError}
-                  onRefreshCourses={() =>
-                    handleLoadCourses("admin")
-                  }
+                  onRefreshCourses={() => coursesQuery.refetch()}
                   canManageCourses={true}
                   onCreateCourse={handleCreateCourse}
                   onUpdateCourse={handleUpdateCourse}
@@ -602,13 +469,7 @@ function App() {
                 )}
 
                 <nav className="page-navigation">
-                  <Link
-                    to="/admin/courses"
-                    onClick={() => handleLoadCourses("admin")}
-                  >
-                    Courses
-                  </Link>
-
+                  <Link to="/admin/courses">Courses</Link>
                   <Link to="/admin/users">Users</Link>
                 </nav>
 
