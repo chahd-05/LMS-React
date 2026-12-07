@@ -496,13 +496,14 @@ function LearningPlayer({ onUnauthorized }) {
     (resource) => consultedResources[resource.id.toLowerCase()]
   );
 
-  const currentModuleStatus = selectedModule
+  const currentModuleStatus =
+  selectedModule && resumeQuery.data
     ? getModuleStatus(
-      selectedModuleIndex,
-      resumeQuery.data.currentIndex,
-      resumeQuery.data,
-      hasConsultedCurrentModule
-    )
+        selectedModuleIndex,
+        resumeQuery.data.currentIndex,
+        resumeQuery.data,
+        hasConsultedCurrentModule
+      )
     : "";
 
   const handleConsultResource = async () => {
