@@ -1,4 +1,3 @@
-
 import {
   useMutation,
   useQuery,
@@ -92,19 +91,22 @@ export function useManagedCourses(role, onError) {
   },
 });
 
-  const invalidateCourseQueries = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.courses.lists(),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.courses.details(),
-      }),
-    ]);
+  
+  const invalidateCourseLists = () =>
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.courses.lists(),
+    });
+
+  const invalidateCourseDetail = (courseId) => {
+    if (!courseId) return Promise.resolve();
+
+    return queryClient.invalidateQueries({
+      queryKey: queryKeys.courses.detail(courseId),
+      exact: true,
+    });
   };
 
   const mutationOptions = {
-    onSuccess: invalidateCourseQueries,
     onError,
   };
 
@@ -114,6 +116,7 @@ export function useManagedCourses(role, onError) {
       return response.data;
     },
     ...mutationOptions,
+    onSuccess: invalidateCourseLists,
   });
 
   const updateCourseMutation = useMutation({
@@ -122,6 +125,12 @@ export function useManagedCourses(role, onError) {
       return response.data;
     },
     ...mutationOptions,
+    onSuccess: async (_data, variables) => {
+      await Promise.all([
+        invalidateCourseLists(),
+        invalidateCourseDetail(variables.courseId),
+      ]);
+    },
   });
 
   const updateCourseStatusMutation = useMutation({
@@ -152,6 +161,16 @@ export function useManagedCourses(role, onError) {
       return response.data;
     },
     ...mutationOptions,
+    onSuccess: async (_data, variables) => {
+      await Promise.all([
+        invalidateCourseLists(),
+        invalidateCourseDetail(variables.courseId),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.courses.publicCatalog(),
+          exact: true,
+        }),
+      ]);
+    },
   });
 
   return {

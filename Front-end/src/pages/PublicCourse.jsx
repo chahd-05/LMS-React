@@ -1,16 +1,27 @@
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import Loading from "../components/common/Loading";
 import { getCoursesApi } from "../services/api";
 import { queryKeys } from "../lib/queryKeys";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchCourseDetails } from "../features/courses/courseQueries";
 
 function PublicCourse() {
+  const queryClient = useQueryClient();
+
+  const prefetchCourse = (courseId) => {
+    queryClient.prefetchQuery({
+      queryKey: queryKeys.courses.detail(courseId),
+      queryFn: ({ signal }) => fetchCourseDetails(courseId, { signal }),
+    });
+  };
+
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [level, setLevel] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
+
 
   const {
     data: courses = [],
@@ -206,7 +217,12 @@ function PublicCourse() {
                   <span>Published</span>
                 </div>
 
-                <Link className="btn btn-secondary" to={`/courses/${courseId}`}>
+                <Link
+                  className="btn btn-secondary"
+                  to={`/courses/${courseId}`}
+                  onMouseEnter={() => prefetchCourse(courseId)}
+                  onFocus={() => prefetchCourse(courseId)}
+                >
                   View Details
                 </Link>
               </article>
