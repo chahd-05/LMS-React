@@ -6,6 +6,10 @@ const API_BASE_URL =
 
 const client = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    Accept: "application/json",
+  },
 });
 
 client.interceptors.request.use((config) => {
@@ -17,6 +21,21 @@ client.interceptors.request.use((config) => {
 
   return config;
 });
+
+client.interceptors.response.use((response) => {
+  return response;
+},
+(error) => {
+  const message = 
+    error.response?.data?.message ||
+    error.message ||
+    "unexpected error occurred";
+
+    error.message = message;
+          
+  return Promise.reject(error)
+}
+);
 
 export const getCoursesApi = ({ signal } = {}) => {
   return client.get("/courses", { signal });

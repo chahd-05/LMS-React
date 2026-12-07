@@ -1,10 +1,15 @@
-
 import { Navigate, Outlet } from "react-router";
-import { useAuth } from "../../contexts/useAuth";
+import { useSelector } from "react-redux";
+
+import {
+  selectAuth,
+  selectIsAuthenticated,
+} from "../../features/auth/authSlice";
 import Loading from "../common/Loading";
 
 function ProtectedView({ allowedRoles }) {
-  const { user, isAuthenticated, loading, error, retryRestore } = useAuth();
+  const { user, loading, error } = useSelector(selectAuth);
+  const isAuthenticated = useSelector(selectIsAuthenticated);
 
   if (loading) {
     return <Loading message="Verifying your session..." />;
@@ -14,7 +19,10 @@ function ProtectedView({ allowedRoles }) {
     return (
       <main className="page">
         <p className="error-message" role="alert">{error}</p>
-        <button type="button" onClick={retryRestore}>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+        >
           Retry session verification
         </button>
       </main>

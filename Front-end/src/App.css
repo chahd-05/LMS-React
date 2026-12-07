@@ -315,6 +315,13 @@ button {
   align-items: center;
 }
 
+@media (max-width: 760px) {
+  .courses-content,
+  .users-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .builder-panel {
   min-width: 0;
   padding: 22px;

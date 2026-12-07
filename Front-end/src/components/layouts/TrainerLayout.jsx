@@ -1,7 +1,7 @@
 import { Outlet } from "react-router";
+import DashboardNavigation from "./DashboardNavigation";
 
-
-function TrainerLayout({onLogout }) {
+function TrainerLayout({ onLogout }) {
   return (
     <div className="app-layout">
       <header className="app-header">
@@ -11,6 +11,10 @@ function TrainerLayout({onLogout }) {
           Logout
         </button>
       </header>
+
+      <DashboardNavigation
+        items={[{ to: "/trainer/courses", label: "My Courses" }]}
+      />
 
       <main className="app-main">
         <Outlet />
