@@ -1,16 +1,18 @@
 
-import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
 
 import Button from "../components/common/Button";
 import ErrorMessage from "../components/common/ErrorMessage";
 import Loading from "../components/common/Loading";
-import { selectUser, selectIsAuthenticated } from "../features/auth/authSlice";
+import {
+  selectUser,
+  selectIsAuthenticated,
+} from "../features/auth/authSlice";
 import { useLearnerEnrollments } from "../features/learner/useLearnerEnrollments";
+import { useEnrollInCourse } from "../features/learner/useEnrollInCourse";
 import { getCourseByIdApi } from "../services/courses/api";
-import { enrollInCourseApi } from "../services/enrollments/api";
 import { queryKeys } from "../lib/queryKeys";
 
 const isCourseId = (courseId) => /^[a-f\d]{24}$/i.test(courseId || "");
@@ -19,9 +21,6 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
   const { courseId } = useParams();
   const user = useSelector(selectUser);
   const isAuthenticated = useSelector(selectIsAuthenticated);
-  const queryClient = useQueryClient();
-  const [enrollmentStatus, setEnrollmentStatus] = useState("idle");
-  const [enrollmentError, setEnrollmentError] = useState("");
 
   const validCourseId = isCourseId(courseId);
   const isLearner = isAuthenticated && user?.role === "learner";
@@ -48,6 +47,19 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
 
   const enrollmentQuery = useLearnerEnrollments(user);
 
+  const course = courseQuery.data;
+
+  const {
+    mutation: enrollmentMutation,
+    enrollmentStatus,
+    enrollmentError,
+  } = useEnrollInCourse({
+    courseId,
+    user,
+    course,
+    onUnauthorized,
+  });
+
   const existingEnrollment = isLearner
     ? enrollmentQuery.enrolledCourses.find(
         (item) => String(item.id) === String(courseId)
@@ -58,65 +70,11 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
     Boolean(existingEnrollment) ||
     ["enrolled", "already-enrolled"].includes(enrollmentStatus);
 
-  const enrollmentMutation = useMutation({
-    mutationFn: async () => {
-      const response = await enrollInCourseApi(courseId);
-      const enrollment = response?.enrollment;
-      const enrolledCourseId =
-        enrollment?.course && typeof enrollment.course === "object"
-          ? enrollment.course.id || enrollment.course._id
-          : enrollment?.course;
-
-      if (
-        !enrollment ||
-        String(enrolledCourseId).toLowerCase() !== courseId.toLowerCase() ||
-        enrollment.status !== "active" ||
-        typeof enrollment.progress !== "number"
-      ) {
-        throw new Error("Unexpected enrollment response.");
-      }
-
-      return enrollment;
-    },
-    onSuccess: async () => {
-      setEnrollmentStatus("enrolled");
-      setEnrollmentError("");
-
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.enrollments.byLearner(user?.id || user?._id || "current"),
-      });
-    },
-    onError: async (error) => {
-      const status = error.response?.status;
-
-      if (status === 409) {
-        setEnrollmentStatus("already-enrolled");
-        setEnrollmentError("");
-
-        await queryClient.invalidateQueries({
-          queryKey: queryKeys.enrollments.byLearner(user?.id || user?._id || "current"),
-        });
-        return;
-      }
-
-      if (status === 401) {
-        onUnauthorized?.();
-        return;
-      }
-
-      setEnrollmentStatus(
-        status === 400 || status === 404 ? "unavailable" : "error"
-      );
-      setEnrollmentError(
-        error.response?.data?.message ||
-          error.message ||
-          "Unable to enroll in this course. Please try again."
-      );
-    },
-  });
-
-  if (!validCourseId || courseQuery.error?.response?.status === 400 ||
-      courseQuery.error?.response?.status === 404) {
+  if (
+    !validCourseId ||
+    courseQuery.error?.response?.status === 400 ||
+    courseQuery.error?.response?.status === 404
+  ) {
     return (
       <main className="page">
         <h1>Course Not Found</h1>
@@ -137,8 +95,10 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
       <main className="page">
         <h1>Unable to Load Course</h1>
         <p className="error-message" role="alert">
-          {courseQuery.error?.message || "Unable to load course details. Please try again."}
+          {courseQuery.error?.message ||
+            "Unable to load course details. Please try again."}
         </p>
+
         <div className="page-header-actions">
           <button
             type="button"
@@ -147,29 +107,36 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
           >
             Retry
           </button>
+
           <Link to={backPath}>Back to Courses</Link>
         </div>
       </main>
     );
   }
 
-  const course = courseQuery.data;
-
   return (
     <main className="page">
       <Link to={backPath}>Back to Courses</Link>
+
       <h1>{course.title}</h1>
       <p>{course.description}</p>
 
       <section aria-label="Course information">
         <p>Category: {course.category}</p>
         <p>Level: {course.level}</p>
+
         {course.estimatedDuration != null && (
           <p>Duration: {course.estimatedDuration} minutes</p>
         )}
-        {course.status && <p>Publication status: {course.status}</p>}
+
+        {course.status && (
+          <p>Publication status: {course.status}</p>
+        )}
+
         {course.publishedAt && (
-          <p>Published: {new Date(course.publishedAt).toLocaleDateString()}</p>
+          <p>
+            Published: {new Date(course.publishedAt).toLocaleDateString()}
+          </p>
         )}
       </section>
 
@@ -194,13 +161,20 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
                   ? ` (${existingEnrollment.enrollmentStatus})`
                   : ""}.
               </p>
+
               <Link to="/learner">Go to Learner Dashboard</Link>
             </>
           ) : enrollmentQuery.isPending ? (
             <p role="status">Checking your enrollment...</p>
           ) : enrollmentQuery.isError ? (
             <>
-              <ErrorMessage message={enrollmentQuery.error?.message || "Unable to check your enrollment."} />
+              <ErrorMessage
+                message={
+                  enrollmentQuery.error?.message ||
+                  "Unable to check your enrollment."
+                }
+              />
+
               <Button onClick={() => enrollmentQuery.refetch()}>
                 Retry enrollment check
               </Button>
@@ -208,12 +182,15 @@ function CourseDetails({ backPath = "/courses", onUnauthorized }) {
           ) : (
             <>
               <ErrorMessage message={enrollmentError} />
+
               {enrollmentStatus !== "unavailable" && (
                 <Button
                   onClick={() => enrollmentMutation.mutate()}
                   disabled={enrollmentMutation.isPending}
                 >
-                  {enrollmentMutation.isPending ? "Enrolling..." : "Enroll in Course"}
+                  {enrollmentMutation.isPending
+                    ? "Enrolling..."
+                    : "Enroll in Course"}
                 </Button>
               )}
             </>
