@@ -58,4 +58,8 @@ export const queryKeys = {
             resourceId,
         ],
     },
+
+    trainer: {
+        courseLearners: (courseId) => ["trainer", "courses", courseId, "learners"],
+    },
 };
