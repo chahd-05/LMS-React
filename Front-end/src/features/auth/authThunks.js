@@ -16,8 +16,8 @@ export const login = createAsyncThunk(
   "auth/login",
   async (credentials, { rejectWithValue }) => {
     try {
-      const { token, user } = await loginApi(credentials);
-
+      const response = await loginApi(credentials);
+      const { token, user } = response?.data ?? response;
       if (
         typeof token !== "string" ||
         !token ||
@@ -45,7 +45,8 @@ export const restoreSession = createAsyncThunk(
     if (!token) return null;
 
     try {
-      const user = await getCurrentUserApi({ signal });
+      const profileResponse = await getCurrentUserApi({ signal });
+      const user = profileResponse?.data ?? profileResponse;
 
       if (!isUserProfile(user)) {
         throw new Error("The session profile response was invalid.");
@@ -72,7 +73,7 @@ export const restoreSession = createAsyncThunk(
 
       return rejectWithValue(
         error.response?.data?.message ||
-          "Unable to verify your session. Check your connection and retry."
+        "Unable to verify your session. Check your connection and retry."
       );
     }
   }

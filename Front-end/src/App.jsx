@@ -6,7 +6,6 @@ import {
   Routes,
   Route,
   Navigate,
-  Link,
   useNavigate,
 } from "react-router";
 
@@ -47,6 +46,7 @@ import {
 } from "./features/auth/authThunks";
 
 import { useManagedCourses } from "./features/courses/useManagedCourses";
+import { getHomePath } from "./components/layouts/roleHomePath";
 
 // Users services
 import {
@@ -165,22 +165,13 @@ function App() {
     setUsersError("");
 
     try {
-      const user = await dispatch(
+      const { user } = await dispatch(
         loginThunk({ email, password })
       ).unwrap();
 
       setAccessError("");
 
-      if (user.role === "learner") {
-        navigate("/learner");
-        return;
-      }
-
-      navigate(
-        user.role === "admin"
-          ? "/admin/courses"
-          : "/trainer/courses"
-      );
+      navigate(getHomePath(user.role));
     } catch (error) {
       handleApiError(error);
       throw error;
@@ -253,14 +244,7 @@ function App() {
   const handleUpdateCourseStatus = (courseId, status) =>
     updateCourseStatusMutation.mutateAsync({ courseId, status });
 
-  const homePath =
-    currentUser?.role === "learner"
-      ? "/learner"
-      : currentUser?.role === "trainer"
-        ? "/trainer/courses"
-        : currentUser?.role === "admin"
-          ? "/admin/courses"
-          : "/login";
+  const homePath = getHomePath(currentUser?.role);
 
   return (
     <Routes>
@@ -417,7 +401,12 @@ function App() {
       >
         <Route
           path="/admin"
-          element={<AdminLayout onLogout={handleLogout} />}
+          element={
+            <AdminLayout
+              onLogout={handleLogout}
+              onLoadUsers={handleLoadUsers}
+            />
+          }
         >
           <Route
             index
@@ -433,16 +422,6 @@ function App() {
                     {accessError}
                   </p>
                 )}
-
-                <nav className="page-navigation">
-                  <Link to="/admin/courses">Courses</Link>
-                  <Link
-                    to="/admin/users"
-                    onClick={handleLoadUsers}
-                  >
-                    Users
-                  </Link>
-                </nav>
 
                 <Courses
                   courses={courses}
@@ -467,11 +446,6 @@ function App() {
                     {accessError}
                   </p>
                 )}
-
-                <nav className="page-navigation">
-                  <Link to="/admin/courses">Courses</Link>
-                  <Link to="/admin/users">Users</Link>
-                </nav>
 
                 <Users
                   users={users}

@@ -29,6 +29,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   background: var(--background);
+  color: var(--text);
 }
 
 button,
@@ -40,6 +41,19 @@ select {
 
 button {
   cursor: pointer;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: var(--primary);
+  text-underline-offset: 3px;
 }
 
 button:focus-visible {
@@ -67,12 +81,49 @@ button:focus-visible {
   box-shadow: var(--shadow);
 }
 
+.app-header > button {
+  flex: 0 0 auto;
+}
+
 .app-header h1 {
   margin: 0;
   color: var(--primary);
   font-size: 21px;
   font-weight: 700;
   letter-spacing: 0;
+}
+
+.dashboard-navigation {
+  padding: 0 6%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.dashboard-navigation ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-navigation a {
+  display: block;
+  padding: 13px 15px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.dashboard-navigation a:hover,
+.dashboard-navigation a[aria-current="page"] {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
 }
 
 .learner-layout-title p {
@@ -99,8 +150,13 @@ button:focus-visible {
   padding: 36px 24px;
 }
 
+.app-main > * {
+  min-width: 0;
+}
+
 .page {
   width: 100%;
+  min-width: 0;
 }
 
 .page-header {
@@ -124,6 +180,10 @@ button:focus-visible {
   line-height: 1.6;
 }
 
+.page-header p {
+  margin: 0;
+}
+
 .page h2 {
   color: var(--text);
   font-size: 20px;
@@ -136,15 +196,19 @@ button:focus-visible {
   flex-wrap: wrap;
 }
 
-.page-navigation button {
+.page-navigation a {
+  display: inline-flex;
+  align-items: center;
   padding: 10px 18px;
   color: var(--primary);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
+  text-decoration: none;
 }
 
-.page-navigation button:hover {
+.page-navigation a:hover,
+.page-navigation a[aria-current="page"] {
   color: white;
   background: var(--primary);
 }
@@ -152,8 +216,9 @@ button:focus-visible {
 .courses-list,
 .users-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 20px;
+  min-width: 0;
 }
 
 .users-toolbar {
@@ -181,7 +246,7 @@ button:focus-visible {
 }
 
 .course-filter select {
-  min-width: 160px;
+  min-width: min(160px, 100%);
   padding: 10px 12px;
   color: var(--text);
   background: var(--surface);
@@ -190,7 +255,7 @@ button:focus-visible {
 }
 
 .course-filter input {
-  min-width: 220px;
+  min-width: min(220px, 100%);
   padding: 10px 12px;
   color: var(--text);
   background: var(--surface);
@@ -241,9 +306,11 @@ button:focus-visible {
   grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
   align-items: start;
   gap: 20px;
+  min-width: 0;
 }
 
 .course-details-panel {
+  min-width: 0;
   padding: 22px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -292,7 +359,7 @@ button:focus-visible {
 }
 
 .user-filter select {
-  min-width: 160px;
+  min-width: min(160px, 100%);
   padding: 10px 12px;
   color: var(--text);
   background: var(--surface);
@@ -305,9 +372,11 @@ button:focus-visible {
   grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
   align-items: start;
   gap: 20px;
+  min-width: 0;
 }
 
 .user-details-panel {
+  min-width: 0;
   padding: 22px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -352,6 +421,69 @@ button:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+.user-edit-form input,
+.user-edit-form select,
+.user-create-form input,
+.course-form input,
+.course-form select,
+.course-form textarea,
+.form-group input,
+.form-group select,
+.form-group textarea {
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.user-edit-form input,
+.user-create-form input,
+.course-form input,
+.form-group input,
+.form-group select,
+.form-group textarea {
+  width: 100%;
+  padding: 10px 12px;
+}
+
+.user-edit-form input:focus,
+.user-edit-form select:focus,
+.user-create-form input:focus,
+.course-form input:focus,
+.course-form select:focus,
+.course-form textarea:focus,
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+  outline: 3px solid rgba(64, 86, 161, 0.18);
+  border-color: var(--primary);
+}
+
+.loading-message {
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.error-message {
+  overflow-wrap: anywhere;
+}
+
+.page .error-message,
+.page .field-error {
+  color: var(--danger);
+}
+
+.success-message {
+  border: 1px solid #c5ead5;
+}
+
+.empty-state {
+  overflow-wrap: anywhere;
 }
 
 .user-create-form h2 {
@@ -447,8 +579,8 @@ button:focus-visible {
 
 @media (max-width: 600px) {
   .app-header {
-    padding: 16px 20px;
-    align-items: flex-start;
+    padding: 14px 16px;
+    align-items: center;
     flex-wrap: wrap;
   }
 
@@ -457,7 +589,19 @@ button:focus-visible {
   }
 
   .app-main {
-    padding: 24px 16px;
+    padding: 24px 16px 32px;
+  }
+
+  .dashboard-navigation {
+    padding: 0 12px;
+  }
+
+  .dashboard-navigation ul {
+    gap: 0;
+  }
+
+  .dashboard-navigation a {
+    padding: 12px 10px;
   }
 
   .page-header {
@@ -480,5 +624,23 @@ button:focus-visible {
 
   .users-content {
     grid-template-columns: 1fr;
+  }
+
+  .page-header-actions,
+  .users-toolbar,
+  .courses-toolbar {
+    width: 100%;
+  }
+
+  .course-filter,
+  .user-filter {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .course-filter select,
+  .course-filter input,
+  .user-filter select {
+    width: 100%;
   }
 }

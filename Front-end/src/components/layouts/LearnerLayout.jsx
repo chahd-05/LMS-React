@@ -1,6 +1,7 @@
 import { Outlet } from "react-router";
 import { useSelector } from "react-redux";
 import { selectUser } from "../../features/auth/authSlice";
+import DashboardNavigation from "./DashboardNavigation";
 
 function LearnerLayout({ onLogout }) {
   const user = useSelector(selectUser);
@@ -21,6 +22,13 @@ function LearnerLayout({ onLogout }) {
           Déconnexion
         </button>
       </header>
+
+      <DashboardNavigation
+        items={[
+          { to: "/learner", label: "My Learning", end: true },
+          { to: "/courses", label: "Course Catalog", end: true },
+        ]}
+      />
 
       <main className="app-main">
         <Outlet />

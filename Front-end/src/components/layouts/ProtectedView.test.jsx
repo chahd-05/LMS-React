@@ -86,6 +86,23 @@ describe("ProtectedView", () => {
     expect(screen.getByText("Forbidden page")).not.toBeNull();
   });
 
+  it.each([
+    ["admin", "trainer"],
+    ["trainer", "admin"],
+    ["learner", "trainer"],
+    ["learner", "admin"],
+    ["trainer", "learner"],
+    ["admin", "learner"],
+  ])("blocks a %s from a %s route", (userRole, routeRole) => {
+    renderProtectedView({
+      user: { id: "user-2", name: userRole, role: userRole },
+      token: "valid-token",
+      allowedRoles: [routeRole],
+    });
+
+    expect(screen.getByText("Forbidden page")).not.toBeNull();
+  });
+
   it("does not authenticate a user when the token is missing", () => {
     renderProtectedView({
       user: { id: "user-3", name: "Learner", role: "learner" },

@@ -1,6 +1,7 @@
 import { Outlet } from "react-router";
+import DashboardNavigation from "./DashboardNavigation";
 
-function AdminLayout({onLogout }) {
+function AdminLayout({ onLogout, onLoadUsers }) {
   return (
     <div className="app-layout">
       <header className="app-header">
@@ -11,8 +12,19 @@ function AdminLayout({onLogout }) {
         </button>
       </header>
 
+      <DashboardNavigation
+        items={[
+          { to: "/admin/courses", label: "Courses" },
+          {
+            to: "/admin/users",
+            label: "Users",
+            onClick: onLoadUsers,
+          },
+        ]}
+      />
+
       <main className="app-main">
-       <Outlet />
+        <Outlet />
       </main>
     </div>
   );

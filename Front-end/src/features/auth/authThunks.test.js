@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
 
 import authReducer from "./authSlice";
-import { restoreSession } from "./authThunks";
+import { login, restoreSession } from "./authThunks";
 
-import { getCurrentUserApi } from "../../services/auth/api";
+import { getCurrentUserApi, loginApi } from "../../services/auth/api";
 
 vi.mock("../../services/auth/api", () => ({
   loginApi: vi.fn(),
@@ -84,5 +84,64 @@ describe("restoreSession", () => {
     expect(result.payload).toBeNull();
     expect(getCurrentUserApi).not.toHaveBeenCalled();
     expect(store.getState().auth.token).toBeNull();
+  });
+
+  it("unwraps the backend profile envelope when restoring a session", async () => {
+    const user = {
+      id: "admin-1",
+      name: "Admin",
+      role: "admin",
+    };
+    getCurrentUserApi.mockResolvedValue({ data: user });
+
+    const store = configureStore({
+      reducer: {
+        auth: authReducer,
+      },
+    });
+    localStorage.setItem("token", "admin-token");
+
+    await store.dispatch(restoreSession());
+
+    expect(store.getState().auth).toMatchObject({
+      token: "admin-token",
+      user,
+      loading: false,
+      error: "",
+    });
+  });
+});
+
+describe("login", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  it("unwraps the backend login envelope and stores the role", async () => {
+    const user = {
+      id: "admin-1",
+      name: "Admin",
+      role: "admin",
+    };
+    loginApi.mockResolvedValue({
+      data: { token: "admin-token", user },
+    });
+
+    const store = configureStore({
+      reducer: {
+        auth: authReducer,
+      },
+    });
+
+    await store.dispatch(login({ email: "admin@example.com", password: "pass" }));
+
+    expect(store.getState().auth).toMatchObject({
+      token: "admin-token",
+      user,
+      loading: false,
+      error: "",
+    });
+    expect(localStorage.getItem("token")).toBe("admin-token");
   });
 });
